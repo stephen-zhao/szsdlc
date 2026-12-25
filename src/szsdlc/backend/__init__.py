@@ -72,6 +72,7 @@ An sdlc backend is a class implementing :class:`Backend`, listed in
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -888,11 +889,14 @@ def _lock_file(handle) -> Callable[[], None]:
         handle.seek(0)
         msvcrt.locking(handle.fileno(), mode, 1)
 
+    held = {errno.EACCES, getattr(errno, "EDEADLOCK", errno.EDEADLK)}  # what locking raises for a held byte
     while True:
         try:
             at_start(msvcrt.LK_NBLCK)
             break
-        except OSError:  # held by another process
+        except OSError as error:
+            if error.errno not in held:
+                raise
             time.sleep(0.05)
     return lambda: at_start(msvcrt.LK_UNLCK)
 
