@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from . import _queries
+from . import _journal, _queries
 from ._paths import relative
 from ._project import Project
 from ._registry import operation
@@ -36,6 +36,8 @@ class ShowResult(Data):
     #: The content hash a later mutation passes as `expect`.
     hash: str
     bundle: str | None = None
+    #: Why it was dropped, from `dropped_reason` or else the journal; None if never.
+    dropped_reason: str | None = None
 
 
 @operation("show", params=ShowParams, result=ShowResult, kind="query")
@@ -53,4 +55,11 @@ def show(params: ShowParams, project: Project) -> ShowResult:
         hash=entity.content_hash(),
         bundle=(context_module.bundle(project.config, graph, entity)
                 if params.context else None),
+        dropped_reason=_dropped_reason(entity),
     )
+
+
+def _dropped_reason(entity) -> str | None:
+    if "dropped_reason" in entity.type.fields and entity.field("dropped_reason"):
+        return str(entity.field("dropped_reason"))
+    return _journal.latest_dropped_reason(entity)

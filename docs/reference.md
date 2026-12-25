@@ -217,6 +217,12 @@ idea → groomed → ready → designing → designed → planning → planned �
 dropped from any state that is not terminal
 ```
 
+`szsdlc drop <ref> --reason ..` needs a reason and keeps it wherever the type
+has room: in `dropped_reason` when declared (the latest drop), and as
+`- <date> dropped (<from> → <to>): <reason>` in its journal when it has one (the
+history). The result line echoes it either way, and `show --json` reports it
+as `dropped_reason` from whichever is kept.
+
 | Stage | Means | Entry gate |
 |---|---|---|
 | `designing` | writing `design.md` | |

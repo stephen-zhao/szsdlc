@@ -24,5 +24,6 @@ def run(args: argparse.Namespace) -> int:
     if args.reason is None and not sys.stdin.isatty():
         args.reason = sys.stdin.read()
     dropped = drop.drop(to_params(args), Project(args.project))
-    out(f"{dropped.id}: " + "; ".join([f"{dropped.before} → {dropped.after}", *dropped.notes]))
+    move = f"{dropped.before} → {dropped.after} (reason: {' '.join(dropped.reason.split())})"
+    out(f"{dropped.id}: " + "; ".join([move, *dropped.notes]))
     return 0
