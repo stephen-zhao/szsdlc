@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..errors import BadInput
-from . import _status, _views
+from . import _journal, _status, _views
 from ._precondition import entity_for
 from ._project import Project
 from ._registry import operation
@@ -24,6 +24,8 @@ class DropResult(Data):
     id: str
     before: str | None
     after: str
+    #: Echoed whether or not the type keeps it anywhere.
+    reason: str = ""
     notes: tuple[str, ...] = ()
 
 
@@ -59,9 +61,14 @@ def drop(params: DropParams, project: Project) -> DropResult:
     # target's gates apply, and so do the effects of reaching a terminal state.
     was_terminal = entity.is_terminal
     workflow_module.move(entity, status)
+    # Kept wherever the type has room: the field holds the latest drop, the
+    # journal the history, as `forced_reason` and its journal line do.
     if "dropped_reason" in entity.type.fields:
         entity.set_field("dropped_reason", reason)
+    artifact = entity.type.journal_artifact
+    if artifact and entity.artifact_path(artifact) is not None:
+        _journal.append_journal(entity, artifact, _journal.dropped_line(before, status, reason))
     notes = _status.after_status_change(project, entity, was_terminal)
     entity.save()
     _views.redraw(project)
-    return DropResult(entity.id.text, before, status, tuple(notes))
+    return DropResult(entity.id.text, before, status, reason, tuple(notes))

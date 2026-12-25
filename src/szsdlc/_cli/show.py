@@ -37,6 +37,7 @@ def run(args: argparse.Namespace) -> int:
             "fields": jsonify(shown.fields),
             "derived": shown.derived,
             "path": shown.path,
+            "dropped_reason": shown.dropped_reason,
         })
         return 0
     out(shown.text.rstrip("\n"))
