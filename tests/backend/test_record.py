@@ -314,7 +314,7 @@ def test_a_command_run_from_home_does_not_record_it_or_break_the_clone(home_with
     clone = Path(record()["asset_roots"][str(app)])
     assert home_with_git in clone.parents  # the clone lives under the home folder
     monkeypatch.chdir(home_with_git)
-    run("list")  # the trigger: a command run from ~
+    assert run("list") == 0  # the trigger: a command run from ~
     assert str(home_with_git) not in record()["asset_roots"]
     assert all(str(home_with_git) not in e["asset_roots"] for e in record()["project_sdlc_stores"].values())
     before = commits(remote)
@@ -335,7 +335,8 @@ def test_a_home_folder_already_recorded_is_ignored_reported_and_pruned(home_with
     data["asset_roots"][str(home_with_git)] = root
     backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
     clone = Path(data["project_sdlc_stores"][root]["dir"])
-    assert backend._record_decides(clone / ".szsdlc").type == "git"  # the record still decides
+    decided = backend._record_decides(clone / ".szsdlc")  # the record still decides
+    assert decided.project_sdlc_store_dir == clone and str(decided.project_sdlc_root) == root
     assert [kind for kind, _, _ in backend.stale_project_sdlc_stores()] == ["home"]
     backend.prune_project_sdlc_stores()
     assert str(home_with_git) not in record()["asset_roots"]
@@ -353,4 +354,26 @@ def test_an_asset_root_containing_the_clone_whose_settings_select_another_store_
     above = clone.parent  # an unrelated folder above the clone, with no settings of its own
     data["project_sdlc_stores"][root]["asset_roots"].append(str(above))
     backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
-    assert backend._record_decides(clone / ".szsdlc").type == "git"
+    decided = backend._record_decides(clone / ".szsdlc")
+    assert decided.project_sdlc_store_dir == clone and str(decided.project_sdlc_root) == root
+
+
+def test_an_old_home_link_to_one_store_does_not_hide_another_clones_store(home_with_git, tmp_path, monkeypatch):
+    first, second = tmp_path / "first.git", tmp_path / "second.git"
+    clones = {}
+    for name, remote in (("one", first), ("two", second)):
+        git("init", "--bare", "--quiet", "--initial-branch=main", str(remote))
+        app = tmp_path / name
+        app.mkdir()
+        git("init", "--quiet", str(app))
+        write_settings(app / ".claude" / "settings.json", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(remote)})
+        monkeypatch.chdir(app)
+        assert run("init") == 0
+        clones[name] = record()["asset_roots"][str(app)]
+    data = record()
+    data["asset_roots"][str(home_with_git)] = clones["one"]  # as an older szsdlc linked ~
+    data["project_sdlc_stores"][clones["one"]]["asset_roots"].append(str(home_with_git))
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+    two_dir = Path(data["project_sdlc_stores"][clones["two"]]["dir"])
+    decided = backend._record_decides(two_dir / ".szsdlc")
+    assert decided is not None and decided.project_sdlc_store_dir == two_dir

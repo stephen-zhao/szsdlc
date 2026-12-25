@@ -361,8 +361,8 @@ class GitBackend(RetiredNames):
             # settings read the clone as its own asset root (WI-0087).
             raise ConfigError(f"the git backend's clone {self.project_sdlc_store_dir} is itself the "
                               f"project asset root, so all of it would be committed and pushed.",
-                              fix="point SZSDLC_BACKEND_GIT_CLONE_PATH outside the asset root; inside a "
-                                  "clone szsdlc manages, run szsdlc backend prune")
+                              fix="szsdlc backend prune",
+                              see="if SZSDLC_BACKEND_GIT_CLONE_PATH names the asset root, point it outside")
         if clone in assets.parents:
             raise ConfigError(f"the git backend's clone {self.project_sdlc_store_dir} contains the "
                               f"project asset root {self.project_asset_root}.",

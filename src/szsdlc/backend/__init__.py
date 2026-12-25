@@ -696,7 +696,9 @@ def _recorded_entry(path: Path | str | None) -> tuple[str, dict] | None:
     lineage = (here, *here.parents)
     for candidate in lineage:
         root = links.get(str(candidate))
-        if root is not None and isinstance(stores.get(root), dict):
+        # A home folder linked by an older szsdlc is not an asset root (WI-0087):
+        # following it would hand every clone under ~ to one project's store.
+        if root is not None and isinstance(stores.get(root), dict) and not is_home_folder(candidate):
             return root, stores[root]
     for candidate in lineage:
         if isinstance(stores.get(str(candidate)), dict):
@@ -733,7 +735,10 @@ def is_home_folder(path: Path | str) -> bool:
     working on a project's code, and `~` contains every clone szsdlc manages.
     """
     try:
-        return Path(os.path.abspath(path)) == Path(os.path.abspath(Path.home()))
+        home_dir = Path.home()
+        if Path(os.path.abspath(path)) == Path(os.path.abspath(home_dir)):
+            return True
+        return Path(path).resolve() == home_dir.resolve()  # the same folder, spelt through a symlink
     except (RuntimeError, OSError):  # no home to compare with
         return False
 
