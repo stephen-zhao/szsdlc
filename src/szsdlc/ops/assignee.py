@@ -34,7 +34,7 @@ from typing import Any
 from ..errors import BadInput, Refused, SzsdlcError
 from ..model import Entity
 from . import _journal, _views
-from ._precondition import entity_for
+from ._precondition import check, entity_for
 from ._project import Project
 from ._registry import operation
 from ._types import Data
@@ -141,7 +141,9 @@ def is_stale(entity: Entity, hours: int, now: dt.datetime | None = None) -> bool
         return False
     seen = _last_seen(entity)
     if seen is None:
-        return True
+        # Nothing says when it was last heard from, so nothing says it went
+        # quiet: only a forced clear takes it over.
+        return False
     if seen.tzinfo is None:
         seen = seen.replace(tzinfo=dt.UTC)
     return (now or _now()) - seen > dt.timedelta(hours=hours)
@@ -171,6 +173,15 @@ def _assignable(entity: Entity) -> None:
             f"{entity.type.name} declares no {HOLDER} field, so nothing of that "
             f"type can be assigned.",
             fix=f"declare entity_types.{entity.type.name}.fields.{HOLDER}",
+        )
+    required = [f for f in FIELDS if f in entity.type.fields
+                and entity.type.fields[f].required]
+    if required:
+        # Clearing an assignment removes these, which a required field forbids.
+        raise BadInput(
+            f"{entity.type.name} declares {required[0]} as required, and an "
+            f"assignment is cleared, so it cannot be.",
+            fix=f"set entity_types.{entity.type.name}.fields.{required[0]}.required to false",
         )
 
 
@@ -251,7 +262,12 @@ def _lost_the_race(project: Project, ref: str, problem: str | None) -> Refused:
 
     store = backend_module.locate(project.config.root)
     if store is not None:
-        backend_module.refresh(store)
+        refreshed = backend_module.refresh(store)
+        if not refreshed.ok:
+            # Neither sent nor withdrawn: say so, rather than guess at a race.
+            return Refused(f"assignee: {ref} was not sent ({problem}), and the store "
+                           f"could not be refreshed: {refreshed.problem}",
+                           fix=refreshed.fix or "szsdlc refresh --force")
     try:
         latest = holder(Project(str(project.config.root)).entity(ref))
     except SzsdlcError:  # the refusal below is the useful part either way
@@ -278,6 +294,18 @@ def assignee(params: AssigneeParams, project: Project) -> AssigneeResult:
     return _result(entity, project.config.assignee_stale_after_hours)
 
 
+def _decided(project: Project):
+    """Hold the project's assignment lock: look, decide and write as one step.
+
+    Two takers sharing a directory cannot interleave between the check and
+    the save; across clones, the backend's send is what decides (`_take_in`,
+    `_lost_the_race`).
+    """
+    from .. import backend as backend_module
+
+    return backend_module.assignment_lock(project.config.root)
+
+
 @operation("assignee_set", params=AssigneeSetParams, result=AssigneeResult, kind="mutation")
 def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     """Take an item, or beat the heart of one you hold.
@@ -285,12 +313,18 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     Refused while someone else holds it and is still heard from; a stale
     assignment is taken over, and the journal says from whom.
     """
+    with _decided(project):
+        return _set(params, project)
+
+
+def _set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     who = _who(params.who)
     entity = entity_for(project, params.ref, params.expect)
     _assignable(entity)
     ref = entity.id.text
     project = _take_in(project, ref)
     entity = project.entity(ref)
+    check(entity, params.expect)  # what arrived may have changed it since the caller read
     hours = project.config.assignee_stale_after_hours
 
     if entity.is_terminal:
@@ -331,15 +365,24 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
            kind="mutation")
 def assignee_clear(params: AssigneeClearParams, project: Project) -> AssigneeResult:
     """Let an item go. Someone else's assignment needs `force` and a reason."""
+    with _decided(project):
+        return _clear(params, project)
+
+
+def _clear(params: AssigneeClearParams, project: Project) -> AssigneeResult:
     who = _who(params.who)
     entity = entity_for(project, params.ref, params.expect)
     _assignable(entity)
     ref = entity.id.text
-    hours = project.config.assignee_stale_after_hours
     reason = " ".join((params.reason or "").split())
     if params.reason is not None and not params.force:
         raise BadInput("assignee clear: --reason explains --force, and there is no --force.",
                        fix=f"szsdlc assignee clear {ref}")
+    # Decide on who holds it now, not on what this clone last saw.
+    project = _take_in(project, ref)
+    entity = project.entity(ref)
+    check(entity, params.expect)
+    hours = project.config.assignee_stale_after_hours
 
     current = holder(entity)
     if current is None:

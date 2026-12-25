@@ -62,8 +62,8 @@ def who(given: str | None) -> str:
     """`--who`, else $SZSDLC_AGENT, else git's user.name; refused with none."""
     found = given or os.environ.get(WHO_VARIABLE) or _git("config", "user.name")
     if not found:
-        raise BadInput("assignee: no name to act as.",
-                       fix=f"pass --who <name>, or set {WHO_VARIABLE}")
+        raise BadInput(f"assignee: no name to act as: no --who, ${WHO_VARIABLE} or git user.name.",
+                       fix="szsdlc assignee set <ref> --who <name>")
     return found
 
 

@@ -8,6 +8,7 @@ import json
 import pytest
 
 from szsdlc.errors import EXIT_BAD_INPUT, EXIT_REFUSED
+from szsdlc.ops import assignee as assignee_ops
 
 from .conftest import entities
 
@@ -68,10 +69,15 @@ def test_an_unassigned_item_shows_as_such(run, ready):
     assert run("assignee", "show", "WI-0001")[1] == "WI-0001  unassigned\n"
 
 
-def test_the_holder_setting_again_is_a_silent_heartbeat(run, ready, project):
+def test_the_holder_setting_again_is_a_silent_heartbeat(run, ready, project, monkeypatch):
+    clock = [dt.datetime(2026, 12, 25, 9, 0, tzinfo=dt.UTC)]
+    monkeypatch.setattr(assignee_ops, "_now", lambda: clock[0])
     run("assignee", "set", "WI-0001", "--who", "ana")
+    assert held(project)["assignee_seen"] == "2026-12-25T09:00Z"
+    clock[0] = dt.datetime(2026, 12, 25, 9, 10, tzinfo=dt.UTC)
     code, out, _ = run("assignee", "set", "WI-0001", "--who", "ana", "--branch", "later")
     assert (code, out) == (0, "")
+    assert held(project)["assignee_seen"] == "2026-12-25T09:10Z"
     assert held(project)["assignee_branch"] == "later"
     assert journal(project).count("assigned to ana") == 1
 
@@ -214,7 +220,8 @@ def test_next_unassigned_includes_stale_ones(run, two_ready, project):
     entity.set_field("assignee_seen", "2020-01-01T00:00Z")
     entity.save()
     out = run("next", "--unassigned")[1]
-    assert "WI-0001" in out and "(stale)" in out
+    line = next(line for line in out.splitlines() if line.startswith("WI-0001"))
+    assert line.endswith("@ana (stale)")
 
 
 def test_list_filters_by_assignee(run, two_ready):
@@ -223,3 +230,30 @@ def test_list_filters_by_assignee(run, two_ready):
     unassigned = [r["id"] for r in json.loads(run("list", "--unassigned", "--json")[1])]
     assert "WI-0002" in unassigned and "WI-0001" not in unassigned
     assert "EPIC-0001" not in unassigned  # epics declare no assignee
+
+
+def test_an_assignment_with_no_timestamp_never_goes_stale(run, project):
+    from szsdlc.ops.assignee import is_stale
+
+    run("new", "work_item", "--title", "T")
+    entity = entities(project).by_text("WI-0001")
+    entity.set_field("assignee", "ana")
+    assert not is_stale(entity, 24)
+
+
+def test_a_required_assignment_field_is_refused(run, project):
+    config = project.root / ".szsdlc" / "config.yml"
+    config.write_text("entity_types:\n  work_item:\n    fields:\n"
+                      "      assigned:\n        type: date\n        required: true\n")
+    run("new", "work_item", "--title", "T")
+    code, _, err = run("assignee", "set", "WI-0001", "--who", "ana")
+    assert code == EXIT_BAD_INPUT and "required" in err
+
+
+def test_a_stale_precondition_is_refused(run, ready):
+    run("assignee", "show", "WI-0001")
+    from szsdlc import ops
+
+    with pytest.raises(ops.StalePrecondition):
+        ops.call("assignee_set", {"ref": "WI-0001", "who": "ana", "expect": "nope"},
+                 str(ready.root))
