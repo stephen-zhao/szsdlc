@@ -51,11 +51,6 @@ def roadmap_order(roadmaps: dict, horizon: str | None) -> dict[str, int]:
     return order
 
 
-#: The relation whose targets must be terminal before work is actionable.
-#: Named once, so `next` and the reopen report cannot disagree about it.
-DEPENDENCY_RELATION = "depends_on"
-
-
 def blocked(session: Project, graph, entity: Entity) -> bool:
     """True while any dependency has not reached a terminal status.
 
@@ -63,7 +58,7 @@ def blocked(session: Project, graph, entity: Entity) -> bool:
     out. An unresolvable dependency does not block — it is a validate finding,
     and treating a typo as a blocker would hide the queue rather than the typo.
     """
-    for target in graph.targets(entity.id, DEPENDENCY_RELATION):
+    for target in graph.targets(entity.id, session.config.dependency_relation):
         if not target.resolved:
             continue
         dependency = session.store.get(target.entity_id)

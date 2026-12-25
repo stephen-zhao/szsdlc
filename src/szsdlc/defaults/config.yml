@@ -23,6 +23,12 @@ id:
 
 parent_relation: parent
 
+# The relation whose targets must be terminal before its source can start.
+# `next` holds blocked work back; a reopen names what it blocks again.
+# Defaults to depends_on; left unset here so a project that replaces
+# `relations` without one has no blockers rather than a config error.
+# dependency_relation: depends_on
+
 tags:
   normalize: true
 
