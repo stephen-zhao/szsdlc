@@ -11,6 +11,7 @@ from ._listing import DEFAULT_LIMIT, bounded
 from ._project import Project
 from ._registry import operation
 from ._types import Data
+from .assignee import HOLDER, holder, is_stale
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,10 @@ class ListParams(Data):
     parent: str | None = None
     uncovered: bool = False
     unscheduled: bool = False
+    #: Only entities held by this assignee.
+    assignee: str | None = None
+    #: Only assignable entities nobody holds, or whose holder has gone stale.
+    unassigned: bool = False
     limit: int = DEFAULT_LIMIT
 
 
@@ -64,6 +69,13 @@ def list_(params: ListParams, project: Project) -> ListResult:
         entities = [e for e in entities
                     if e.type.schedulable and not e.is_terminal
                     and e.id.text not in scheduled]
+
+    if params.assignee is not None:
+        entities = [e for e in entities if holder(e) == params.assignee]
+    if params.unassigned:
+        hours = project.config.assignee_stale_after_hours
+        entities = [e for e in entities if HOLDER in e.type.fields and not e.is_terminal
+                    and (holder(e) is None or is_stale(e, hours))]
 
     entities.sort(key=lambda e: (e.id.prefix, e.id.number))
     rows, total = bounded([

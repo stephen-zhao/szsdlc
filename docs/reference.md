@@ -150,6 +150,45 @@ and no state, so it works on any workflow.
 `--force` is for exceptions and for a person's decision. A move a project makes
 routinely belongs in its workflow, as a `to:` entry, not in a habit of forcing.
 
+### Who holds an item: `assignee`
+
+```bash
+szsdlc assignee set WI-0042 [--who W] [--session S] [--worktree P] [--branch B]
+szsdlc assignee show WI-0042 [--json]
+szsdlc assignee clear WI-0042 [--who W] [--force --reason "why"]
+szsdlc next --unassigned          # nobody holds it, or its holder went stale
+szsdlc next --assignee W          # what W holds; list takes both filters too
+```
+
+The word is Jira's; the rule is stricter. An assignee is a **lock**, not a
+label: `set` is refused while someone else holds the item and is still heard
+from, so two agents working one roadmap never both start the same thing.
+
+- **Who and where.** `--who` defaults to `$SZSDLC_AGENT`, then git's
+  `user.name`; an agent passes its session id. `--session` defaults to
+  `$SZSDLC_SESSION`; `--worktree` and `--branch` to the working directory's.
+- **Heartbeat and staleness.** The holder's own `set` again is a heartbeat,
+  and silent. An assignment with no heartbeat for
+  `assignee_stale_after_hours` (default 24; 0 is never) is stale: `next`
+  marks it, `--unassigned` includes it, and the next `set` takes it over and
+  journals from whom. A person takes one over at any time with
+  `clear --force --reason`, journaled as a forced move is.
+- **Ends with the work.** Reaching a terminal status clears it. `set` cannot
+  write the fields: they are behind the lock.
+- **Sent at once.** An assignment is only worth anything once others see it,
+  so `assignee set` and `clear` reach the backend straight away, even inside a
+  turn — the one exception to a turn being recorded once. On `git`, `set`
+  syncs first (taking in others', sending what is unsent here), decides on
+  that, writes and syncs again. If another assignment landed in between, the
+  rebase cannot cross it: the store is refreshed, which can only replace this
+  assignment, and the take is refused naming the winner. On `workdir` and
+  `dir` nothing is sent, so the lock holds only between sessions sharing the
+  directory.
+- **Opt-in by declaration.** A type is assignable when it declares the
+  `assignee` field; `assigned`, `assignee_seen`, `assignee_session`,
+  `assignee_worktree` and `assignee_branch` are written where declared. The
+  default `work_item` and `spike` declare them all.
+
 `sync` is not new and is not deprecated. Up to 0.2.4 it rendered *and*, on a
 backend with a remote, reached that remote — a pull before and a push after —
 and that is exactly what it still does. The banner in every generated file says

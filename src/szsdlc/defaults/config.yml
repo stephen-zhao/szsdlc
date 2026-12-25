@@ -29,6 +29,10 @@ parent_relation: parent
 # `relations` without one has no blockers rather than a config error.
 # dependency_relation: depends_on
 
+# How long an assignee may go quiet before others may take the item over.
+# The holder's own `szsdlc assignee set` is the heartbeat. 0: never stale.
+assignee_stale_after_hours: 24
+
 tags:
   normalize: true
 
@@ -173,6 +177,30 @@ entity_types:
     schedulable: true
     persistent: false
     fields:
+      assignee:
+        type: text
+        required: false
+        description: Who holds this — a person, or an agent's session. A lock, not a label; written by `szsdlc assignee set`, never by `set`.
+      assigned:
+        type: date
+        required: false
+        description: The date the assignee took it.
+      assignee_seen:
+        type: text
+        required: false
+        description: The assignee's last heartbeat, UTC to the minute. Older than assignee_stale_after_hours, and others may take it over.
+      assignee_session:
+        type: text
+        required: false
+        description: Where the assignee works on it — the session.
+      assignee_worktree:
+        type: text
+        required: false
+        description: Where the assignee works on it — the worktree.
+      assignee_branch:
+        type: text
+        required: false
+        description: Where the assignee works on it — the git branch.
       forced_reason:
         type: text
         required: false
@@ -209,6 +237,30 @@ entity_types:
     schedulable: true
     persistent: false
     fields:
+      assignee:
+        type: text
+        required: false
+        description: Who holds this — a person, or an agent's session. A lock, not a label; written by `szsdlc assignee set`, never by `set`.
+      assigned:
+        type: date
+        required: false
+        description: The date the assignee took it.
+      assignee_seen:
+        type: text
+        required: false
+        description: The assignee's last heartbeat, UTC to the minute. Older than assignee_stale_after_hours, and others may take it over.
+      assignee_session:
+        type: text
+        required: false
+        description: Where the assignee works on it — the session.
+      assignee_worktree:
+        type: text
+        required: false
+        description: Where the assignee works on it — the worktree.
+      assignee_branch:
+        type: text
+        required: false
+        description: Where the assignee works on it — the git branch.
       forced_reason:
         type: text
         required: false
