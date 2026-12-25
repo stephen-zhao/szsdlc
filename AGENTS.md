@@ -130,8 +130,10 @@ because a view cannot be drawn from an entity that has not arrived yet.
 
 Ten skills wrap judgment around these commands: `/szsdlc:capture`, `refine`,
 `spike`, `design`, `plan`, `execute`, `close`, `decide`, `roadmap`, `trace`.
-`execute` and `close` are invoked explicitly rather than on your own
-initiative, because both write to the project and to the codebase.
+A role skill does a whole job on a loop by composing them:
+`/szsdlc:role-engineer` claims ready work in a scope and ships it.
+`execute`, `close` and `role-engineer` are invoked explicitly rather than on
+your own initiative, because each writes to the project and to the codebase.
 
 ## When the project lives elsewhere
 

@@ -28,11 +28,13 @@ SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
 EXPECTED = {
     "capture", "refine", "spike", "design", "plan",
     "execute", "close", "decide", "roadmap", "trace",
+    # Roles: a whole job on a loop, composed from the stage skills above.
+    "role-engineer",
 }
 
-#: Mutating skills the model must not invoke on its own initiative. Both write
+#: Mutating skills the model must not invoke on its own initiative. Each writes
 #: to the project *and* to the codebase, so they are typed deliberately.
-MUST_NOT_SELF_INVOKE = {"execute", "close"}
+MUST_NOT_SELF_INVOKE = {"execute", "close", "role-engineer"}
 
 LINE_BUDGET = 50
 

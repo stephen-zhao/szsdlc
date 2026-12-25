@@ -8,7 +8,7 @@ script calls with fixed token cost rather than model reasoning over prose.
 
 ## Install
 
-As a Claude Code plugin — this brings the hooks and the ten skills:
+As a Claude Code plugin — this brings the hooks and the eleven skills:
 
 ```bash
 /plugin install szsdlc@szccpmp
