@@ -7,7 +7,7 @@ disable-model-invocation: true
 # Role: engineer
 
 ```
-/szsdlc:role-engineer [every=10m | once] [scope…]
+/szsdlc:role-engineer [as=<name>] [every=10m | once] [scope…]
 ```
 
 You are this project's engineer. You take one item at a time, carry it from
@@ -15,8 +15,11 @@ ready to merged, and let a person do the merging.
 
 ## Arguments
 
+- **`as=<name>`** (default `engineer-` plus the first 6 characters of this
+  session's id): who you are. Pick it once.
 - **`every=<interval>`** (default `10m`): start
-  `/loop <every> /szsdlc:role-engineer once <scope>`, then run this tick.
+  `/loop <every> /szsdlc:role-engineer as=<name> once <scope>`, then run
+  this tick. The name goes into the loop, so every tick is the same holder.
 - **`once`**: run one tick and stop. That is what each loop iteration runs;
   a person who types it runs it again to go on.
 - **Scope**, any mix of:
@@ -31,17 +34,24 @@ ready to merged, and let a person do the merging.
 
 ## Who you are
 
-Act as one stable name for the whole loop: this session's id. Set
-`SZSDLC_AGENT` to it (or pass `--who` on every `assignee` command), and
-`SZSDLC_SESSION` too, so others can see where the work is.
+Your name is what tells your items apart from every other agent's. Without
+one, `assignee` falls back to the git user, which every agent on this
+machine shares: two of you would both "hold" the same item.
+
+- Pass `--who <name>` on every `assignee` command and on `next --assignee`.
+  An exported variable does not survive between your shell commands.
+- With `assignee set`, also pass `--session <this session's id>`, so a
+  person can see where the work is.
+- Never take an item without a name.
 
 ## A tick
 
 Do the first of these that applies, then stop.
 
-1. **Carry on with your own.** `szsdlc next --assignee <you> --limit 0`
+1. **Carry on with your own.** `szsdlc next --assignee <name> --limit 0`
    lists what you hold. For the item there:
-   - Beat its heart first, so nobody takes it over: `szsdlc assignee set <ref>`.
+   - Beat its heart first, so nobody takes it over:
+     `szsdlc assignee set <ref> --who <name>`.
    - Then move it one step: the next stage, the next plan task, or its PRs'
      new review comments and failing checks.
    - Close it only once every repository's PR has merged.
@@ -57,7 +67,7 @@ Do the first of these that applies, then stop.
      `open` by default). One short of that still needs a person to groom it.
    - A row marked `(stale)` has a holder who went quiet. You may take it
      over; the journal will say so.
-3. **Take it.** Run `szsdlc assignee set <ref>`.
+3. **Take it.** Run `szsdlc assignee set <ref> --who <name> --session <id>`.
    - If it is refused, someone took it first. Go back to step 2.
    - Once it succeeds, the item is yours and others can already see it.
    - Then step it into its first working status and start the work in this
@@ -96,8 +106,8 @@ started it already allow.
 ## Letting go
 
 If you stop working an item without finishing it, release it so another
-engineer can take it: `szsdlc assignee clear <ref>`. Taking over someone
-else's live item is a person's decision
+engineer can take it: `szsdlc assignee clear <ref> --who <name>`.
+Taking over someone else's live item is a person's decision
 (`szsdlc assignee clear <ref> --force --reason "<why>"`), never yours.
 
 ## Every tick
