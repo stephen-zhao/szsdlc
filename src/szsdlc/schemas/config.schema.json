@@ -91,6 +91,12 @@
       "minLength": 1
     },
 
+    "assignee_stale_after_hours": {
+      "description": "How long an assignee may go without a heartbeat (`szsdlc assignee set` by the holder again) before others may take the item over, which is journaled. 0 means an assignment never goes stale and only `assignee clear --force` takes it over.",
+      "type": "integer",
+      "minimum": 0
+    },
+
     "entity_types": {
       "description": "Every trackable thing. Keys are snake_case type names used on the command line; each declares its own prefix, storage, workflow and capability flags. Behaviour follows the flags, never the name.",
       "type": "object",

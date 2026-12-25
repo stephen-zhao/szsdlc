@@ -56,6 +56,7 @@ COMMANDS: list[tuple[str, str]] = [
     ("sync", "render, then sync the project sdlc store"),
     ("refresh [--force]", "take the sdlc backend's latest; sends nothing"),
     ("backend", "the sdlc backend in effect, and why"),
+    ("assignee <act> <ref>", "show, set or clear who holds an item; a lock"),
 ]
 
 

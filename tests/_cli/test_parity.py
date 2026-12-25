@@ -31,11 +31,13 @@ SAMPLES = {
     "schedule": (["schedule", "WI-0002", "--horizon", "now", "--after", "WI-0001",
                   "--roadmap", "main"], "schedule"),
     "unschedule": (["unschedule", "WI-0002", "--roadmap", "main"], "unschedule"),
-    "next": (["next", "--horizon", "now", "--parent", "EPIC-0001", "--limit", "3"], "next"),
+    "next": (["next", "--horizon", "now", "--parent", "EPIC-0001", "--assignee", "a",
+              "--unassigned", "--limit", "3"], "next"),
     "show": (["show", "WI-0001", "--context"], "show"),
     "context": (["context", "--json"], "context"),
     "list": (["list", "--type", "work_item", "--status", "ready", "--tag", "a", "--tag", "b",
-              "--parent", "EPIC-0001", "--uncovered", "--unscheduled", "--limit", "0"], "list"),
+              "--parent", "EPIC-0001", "--uncovered", "--unscheduled", "--assignee", "a",
+              "--unassigned", "--limit", "0"], "list"),
     "trace": (["trace", "EPIC-0001", "--depth", "3"], "trace"),
     "standards": (["standards", "match", "src/a.py", "src/b.py"], "standards"),
     "render": (["render", "--verbose"], "render"),
@@ -45,6 +47,11 @@ SAMPLES = {
     "backend": (["backend", "show"], "backend"),
     "backend list": (["backend", "list", "--limit", "5"], "project_sdlc_stores"),
     "backend prune": (["backend", "prune"], "backend_prune"),
+    "assignee show": (["assignee", "show", "WI-0001"], "assignee"),
+    "assignee set": (["assignee", "set", "WI-0001", "--who", "a", "--session", "s",
+                      "--worktree", "w", "--branch", "b"], "assignee_set"),
+    "assignee clear": (["assignee", "clear", "WI-0001", "--who", "a", "--force",
+                        "--reason", "r"], "assignee_clear"),
 }
 
 

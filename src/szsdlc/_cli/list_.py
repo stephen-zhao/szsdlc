@@ -19,6 +19,8 @@ def add_parser(subparsers) -> None:
     listing.add_argument("--parent", default=None)
     listing.add_argument("--uncovered", action="store_true")
     listing.add_argument("--unscheduled", action="store_true")
+    listing.add_argument("--assignee", default=None)
+    listing.add_argument("--unassigned", action="store_true")
     listing.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     listing.add_argument("--json", action="store_true", dest="as_json")
     listing.set_defaults(run=run, op="list", to_params=to_params)
@@ -30,6 +32,7 @@ def to_params(args: argparse.Namespace) -> list_.ListParams:
     return list_.ListParams(
         type=args.type_name, status=args.status, tags=tuple(args.tag or ()),
         parent=args.parent, uncovered=args.uncovered, unscheduled=args.unscheduled,
+        assignee=args.assignee, unassigned=args.unassigned,
         limit=0 if args.as_json else args.limit,
     )
 
