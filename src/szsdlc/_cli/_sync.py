@@ -11,7 +11,8 @@ from ..ops import Project
 
 def sync_project(args: argparse.Namespace, reason: str, *,
                   only_if_changed: bool = False,
-                  should_render: bool = True):
+                  should_render: bool = True,
+                  report_unsyncable: bool = False):
     """Render, then sync — through the one composite every caller uses.
 
     Loading the project can fail for reasons the command itself will report
@@ -26,7 +27,8 @@ def sync_project(args: argparse.Namespace, reason: str, *,
         return None  # the command itself will say it properly
     try:
         return sync_module.run(session, reason, only_if_changed=only_if_changed,
-                               should_render=should_render)
+                               should_render=should_render,
+                               report_unsyncable=report_unsyncable)
     except OSError as exc:
         warn_backend(exc)
         return None

@@ -945,14 +945,19 @@ def locate(start: Path | str | None = None) -> Backend | None:
     return backend if Path(backend.project_sdlc_store_dir).is_dir() else None
 
 
-def sync(backend: Backend, reason: str, *, only_if_changed: bool = False) -> SyncReport | None:
-    """Sync one project sdlc store. None when there was nothing to do."""
+def sync(backend: Backend, reason: str, *, only_if_changed: bool = False,
+         report_unsyncable: bool = False) -> SyncReport | None:
+    """Sync one project sdlc store. None when there was nothing to do.
+
+    With `only_if_changed` and nothing unsent, `report_unsyncable` asks the
+    backend, locally, for what a sync would have said about files it cannot
+    send (ignored ones): a terminal command that wrote only those still hears
+    of them (WI-0086). That report, or None, is returned instead.
+    """
     with _locked(backend.project_sdlc_store_dir):
         if only_if_changed and not backend.has_unsent_changes():
-            # Nothing to send, but a command may have written only files the
-            # repository ignores: say so, as a sync would, without one (WI-0086).
             unsyncable = getattr(backend, "unsyncable_report", None)
-            return unsyncable() if unsyncable is not None else None
+            return unsyncable() if report_unsyncable and unsyncable is not None else None
         return backend.sync(reason)
 
 
@@ -981,12 +986,12 @@ def in_claude_turn() -> bool:
 
 
 def sync_at(start: Path | str | None, reason: str, *,
-            only_if_changed: bool = False) -> SyncReport | None:
-    """Sync the project sdlc store serving `start`; None when there is none."""
+            only_if_changed: bool = False, report_unsyncable: bool = False) -> SyncReport | None:
+    """Sync the project sdlc store serving `start`; None when there is none. See `sync`."""
     backend = locate(start)
     if backend is None:
         return None
-    return sync(backend, reason, only_if_changed=only_if_changed)
+    return sync(backend, reason, only_if_changed=only_if_changed, report_unsyncable=report_unsyncable)
 
 
 def describe_problem(report: SyncReport | None) -> str | None:

@@ -184,7 +184,8 @@ def run(argv: Sequence[str] | None = None) -> int:
             # hook does: nothing records or sends a stale view. True of every
             # backend, `workdir` included, where the sync is a no-op and
             # the render is the whole of it.
-            report = _sync.sync_project(args, args.command, only_if_changed=True)
+            report = _sync.sync_project(args, args.command, only_if_changed=True,
+                                        report_unsyncable=True)
     except SzsdlcError as exc:  # pragma: no cover - settings went bad mid-command
         print(exc.render(), file=sys.stderr)
     except OSError as exc:

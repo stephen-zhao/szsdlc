@@ -507,7 +507,11 @@ class GitBackend(RetiredNames):
         if not (self.project_sdlc_store_dir / ".git").exists():
             return None
         report = SyncReport()
-        self._check_ignored(report)
+        try:
+            self._check_ignored(report)
+        except GitError as exc:  # the command worked; a failed check is a report, not a crash
+            report.problem = f"could not check for ignored files ({self._redacted(exc)})."
+            report.fix = f"git -C {self.project_sdlc_store_dir} status"
         return None if report.ok else report
 
     def _check_ignored(self, report: SyncReport) -> None:
