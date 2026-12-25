@@ -78,8 +78,9 @@ import os
 import re
 import sys
 import tempfile
+import time
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit, urlunsplit
@@ -852,21 +853,48 @@ def _locked(path: Path) -> Iterator[None]:
     Locked on the project sdlc store dir, so two projects sharing one clone
     never sync at once.
     """
-    try:
-        import fcntl
-    except ImportError:  # pragma: no cover - Windows: run unlocked
-        yield
-        return
     lock_dir = home() / "locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
     # Resolved, so two paths naming one clone through a symlink share a lock.
     name = hashlib.sha256(str(Path(path).resolve()).encode("utf-8")).hexdigest()[:16]
     with open(lock_dir / f"{name}.lock", "w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        unlock = _lock_file(handle)
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            unlock()
+
+
+def _lock_file(handle) -> Callable[[], None]:
+    """Block until this process holds `handle`'s lock; return what releases it.
+
+    `flock` where there is `fcntl`; on Windows, `msvcrt.locking` on the first
+    byte, retried, since its own blocking mode gives up after ten seconds
+    (WI-0084).
+    """
+    try:
+        import fcntl
+    except ImportError:
+        fcntl = None
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        return lambda: fcntl.flock(handle, fcntl.LOCK_UN)
+    try:
+        import msvcrt
+    except ImportError:  # pragma: no cover - neither: no platform szsdlc supports
+        return lambda: None
+
+    def at_start(mode: int) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), mode, 1)
+
+    while True:
+        try:
+            at_start(msvcrt.LK_NBLCK)
+            break
+        except OSError:  # held by another process
+            time.sleep(0.05)
+    return lambda: at_start(msvcrt.LK_UNLCK)
 
 
 def assignment_lock(project_root: Path | str) -> contextlib.AbstractContextManager[None]:
