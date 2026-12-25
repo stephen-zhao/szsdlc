@@ -63,6 +63,9 @@ LAYOUTS = ("section", "file", "directory")
 #: status: something that has just arrived has not earned anything more.
 DEFAULT_INITIAL_LAYOUT = "section"
 
+#: Used when a config names no `dependency_relation`.
+DEFAULT_DEPENDENCY_RELATION = "depends_on"
+
 CAPABILITY_FLAGS = (
     "intake",
     "actionable",
@@ -274,6 +277,15 @@ class Config:
     @property
     def parent_relation(self) -> Relation:
         return self.relations[self.data["parent_relation"]]
+
+    @property
+    def dependency_relation(self) -> str:
+        """The relation whose targets must be terminal before work is actionable.
+
+        A name, not a Relation: the default need not be declared, and a project
+        without it has no blockers rather than a broken config.
+        """
+        return self.data.get("dependency_relation") or DEFAULT_DEPENDENCY_RELATION
 
     def type_for(self, name: str) -> EntityType:
         try:
@@ -738,6 +750,16 @@ def _check_relations(data: dict[str, Any]) -> None:
                       f"add {type_name} to {base}.source_types")
 
     _check_parent_relation(data)
+    _check_dependency_relation(data)
+
+
+def _check_dependency_relation(data: dict[str, Any]) -> None:
+    # Only a declared key is checked: an absent one falls back to the default,
+    # which a project with no dependencies is entitled not to declare.
+    name = data.get("dependency_relation")
+    if name is not None and name not in data["relations"]:
+        _fail("dependency_relation", f"{name!r} is not a declared relation.",
+              f"use one of: {', '.join(sorted(data['relations']))}")
 
 
 def _check_parent_relation(data: dict[str, Any]) -> None:

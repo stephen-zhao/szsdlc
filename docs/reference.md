@@ -216,6 +216,16 @@ whole section outright with `_replace: true`. The full schema is
 defaults are [`defaults/config.yml`](../src/szsdlc/defaults/config.yml),
 written as documentation as much as data.
 
+Two keys name a relation rather than hard-code one. `parent_relation` (default
+`parent`) is the grouping axis. `dependency_relation` (default `depends_on`) is
+the one whose targets must be terminal before its source can start: `next`
+holds blocked work back and a reopen names what it blocks again. A project
+whose blocker is called something else says so, as
+[research-lab](../examples/research-lab/.szsdlc/config.yml) does with
+`dependency_relation: blocked_by`. Naming an undeclared relation is a config
+error; leaving the key out where no `depends_on` exists just means nothing
+blocks.
+
 ## Hooks
 
 The plugin wires five:

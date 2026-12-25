@@ -124,7 +124,7 @@ def reopen_notes(session: Project, entity: Entity) -> list[str]:
                      f"--horizon {spec.horizons[0]}{named}")
 
     graph = _queries.graph(session)
-    blocked = [d.id.text for d in graph.sources(entity, _queries.DEPENDENCY_RELATION)
+    blocked = [d.id.text for d in graph.sources(entity, session.config.dependency_relation)
                if not d.is_terminal]
     if blocked:
         notes.append(f"blocks again: {', '.join(blocked)}")

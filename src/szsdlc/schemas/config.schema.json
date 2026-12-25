@@ -85,6 +85,12 @@
       "minLength": 1
     },
 
+    "dependency_relation": {
+      "description": "Which relation name means 'this cannot start until its target is terminal'. Read by `next` (blocked work is held back) and by a reopen (what it blocks again). The entity is the source and the blocker the target. Optional; defaults to `depends_on`, and a project that declares no such relation simply has no blockers.",
+      "type": "string",
+      "minLength": 1
+    },
+
     "entity_types": {
       "description": "Every trackable thing. Keys are snake_case type names used on the command line; each declares its own prefix, storage, workflow and capability flags. Behaviour follows the flags, never the name.",
       "type": "object",
