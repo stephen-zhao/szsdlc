@@ -532,7 +532,8 @@ szsdlc records every project it runs on, whatever its sdlc backend type, in
 - **Stale entries are reported, never removed silently:** `szsdlc backend` says
   how many entries no longer hold (a project sdlc root or dir that is gone, an
   asset root that is gone, the home folder recorded as an asset root by an
-  older szsdlc, a list and a link that disagree), `validate` warns
+  older szsdlc, an asset root that holds a store dir without selecting it, a
+  list and a link that disagree), `validate` warns
   about those of its own project (`stale-record`), and `szsdlc backend prune`
   removes them, one line per entry. A drive that is not mounted keeps its
   entries until you prune.

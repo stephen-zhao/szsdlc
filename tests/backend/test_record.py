@@ -356,6 +356,9 @@ def test_an_asset_root_containing_the_clone_whose_settings_select_another_store_
     backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
     decided = backend._record_decides(clone / ".szsdlc")
     assert decided.project_sdlc_store_dir == clone and str(decided.project_sdlc_root) == root
+    assert [kind for kind, _, _ in backend.stale_project_sdlc_stores()] == ["incidental"]  # surfaced for repair
+    backend.prune_project_sdlc_stores()
+    assert record()["project_sdlc_stores"][root]["asset_roots"] == [str(code)]
 
 
 def test_an_old_home_link_to_one_store_does_not_hide_another_clones_store(home_with_git, tmp_path, monkeypatch):
@@ -377,3 +380,18 @@ def test_an_old_home_link_to_one_store_does_not_hide_another_clones_store(home_w
     two_dir = Path(data["project_sdlc_stores"][clones["two"]]["dir"])
     decided = backend._record_decides(two_dir / ".szsdlc")
     assert decided is not None and decided.project_sdlc_store_dir == two_dir
+
+
+def test_a_home_folder_reached_through_a_symlink_is_not_recorded(home_with_git, tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    git("init", "--quiet", str(app))
+    monkeypatch.chdir(app)
+    assert run("init") == 0
+    alias = tmp_path / "home-link"
+    alias.symlink_to(home_with_git)
+    monkeypatch.setenv("HOME", str(alias))  # HOME spelt through a symlink; the cwd is the real path
+    monkeypatch.chdir(home_with_git)
+    assert run("list") == 0
+    assert backend.is_home_folder(home_with_git)
+    assert str(home_with_git) not in record()["asset_roots"]

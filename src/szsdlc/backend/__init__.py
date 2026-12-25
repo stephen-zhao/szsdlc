@@ -751,6 +751,12 @@ def _selects(asset: Path, store_dir: Path) -> bool:
         return False
 
 
+def _incidental(asset: Path, store_dir: Path) -> bool:
+    """Whether `asset` contains `store_dir` only incidentally: above it, and its settings select another store."""
+    store_dir = Path(os.path.abspath(store_dir))
+    return store_dir != asset and asset in store_dir.parents and not _selects(asset, store_dir)
+
+
 def _record_decides(path: Path | str | None) -> Backend | None:
     """The recorded store `path` is inside, when that store is kept away from its asset roots.
 
@@ -806,6 +812,9 @@ def stale_project_sdlc_stores(record: dict[str, dict] | None = None) -> list[tup
                                              f"which is never a project's asset root"))
             elif not Path(asset).is_dir():
                 found.append(("asset_root", asset, f"asset root {asset} of {root} no longer exists"))
+            elif _incidental(Path(asset), Path(entry.get("dir") or root)):
+                found.append(("incidental", asset, f"asset root {asset} of {root} contains its project sdlc "
+                                                   f"store dir without selecting it"))
             elif links.get(asset) != root:
                 found.append(("listed", asset, f"asset root {asset} is listed under {root} but linked elsewhere"))
     for asset, root in sorted(links.items()):
@@ -834,7 +843,7 @@ def prune_project_sdlc_stores() -> list[str]:
                 stores.pop(key, None)
                 for asset in [a for a, r in links.items() if r == key]:
                     links.pop(asset)
-            elif kind in ("asset_root", "home"):  # gone, or never an asset root: from every list, and its link
+            elif kind in ("asset_root", "home", "incidental"):  # gone, or never an asset root: lists and link
                 for entry in stores.values():
                     entry["asset_roots"] = [a for a in entry.get("asset_roots", []) if a != key]
                 links.pop(key, None)
