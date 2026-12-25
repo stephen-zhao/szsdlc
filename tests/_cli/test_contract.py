@@ -314,7 +314,7 @@ def test_a_mutation_reports_its_result_within_budget(tmp_path, invoke, argv, bud
 #: Back to 29 when `commit` was withdrawn. Raised to 30 for `refresh` (WI-0047):
 #: the one operation that takes the latest without sending anything is the
 #: opposite of `sync` in the way that matters, so it cannot share its line.
-HELP_BUDGET = 30
+HELP_BUDGET = 31
 
 #: (argv, max lines). The audit table in REQ-0012 (szsdlc-szsdlc) is the specification;
 #: a command that outgrows its budget fails here.

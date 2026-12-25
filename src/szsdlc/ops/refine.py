@@ -12,6 +12,7 @@ from ._precondition import entity_for
 from ._project import Project
 from ._registry import operation
 from ._types import Data
+from .assignee import clear_on_terminal
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ def refine(params: RefineParams, project: Project) -> RefineResult:
     after = workflow.completed_status
     if after and before != after:
         idea.set_status(after)
+        clear_on_terminal(idea)  # as every other status change does
         idea.save()
     _views.redraw(project)
     return RefineResult(child.id.text, idea.id.text, before, idea.status)

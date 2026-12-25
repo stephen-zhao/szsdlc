@@ -287,6 +287,11 @@ class Config:
         """
         return self.data.get("dependency_relation") or DEFAULT_DEPENDENCY_RELATION
 
+    @property
+    def assignee_stale_after_hours(self) -> int:
+        """Hours without a heartbeat before an assignment is stale; 0 is never."""
+        return int(self.data.get("assignee_stale_after_hours") or 0)
+
     def type_for(self, name: str) -> EntityType:
         try:
             return self.entity_types[name]

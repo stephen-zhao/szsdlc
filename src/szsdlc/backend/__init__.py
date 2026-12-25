@@ -869,6 +869,15 @@ def _locked(path: Path) -> Iterator[None]:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def assignment_lock(project_root: Path | str) -> contextlib.AbstractContextManager[None]:
+    """One assignment decision at a time per project, across processes.
+
+    Keyed apart from the store dir's own lock, which the syncs inside an
+    assignment take, so holding this never deadlocks against them.
+    """
+    return _locked(Path(project_root) / ".szsdlc-assignee")
+
+
 # ---------------------------------------------------------------------------
 # What the rest of szsdlc calls
 # ---------------------------------------------------------------------------

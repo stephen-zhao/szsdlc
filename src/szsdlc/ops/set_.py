@@ -10,6 +10,7 @@ from ..errors import BadInput
 from ..model import Entity
 from ..text import nearest
 from . import _status, _views
+from .assignee import FIELDS as ASSIGNEE_FIELDS
 from ._precondition import entity_for
 from ._project import Project
 from ._registry import operation
@@ -23,6 +24,9 @@ DELEGATED_FIELDS = {
     "tags": "szsdlc tag {ref} <tag>",
     "id": "szsdlc convert {ref} <TYPE>",
 }
+#: An assignment is a lock, not a field: `set` would write over someone
+#: else's hold, and around the race-safe send.
+DELEGATED_FIELDS.update({field: "szsdlc assignee set {ref}" for field in ASSIGNEE_FIELDS})
 
 
 @dataclass(frozen=True)

@@ -21,7 +21,9 @@ def after_status_change(session: Project, entity: Entity, was_terminal: bool) ->
     changes status cannot skip it, which is how `drop` used to leave dropped
     items scheduled (WI-0053).
     """
-    notes = retire_from_roadmaps(session, entity)
+    from .assignee import clear_on_terminal
+
+    notes = retire_from_roadmaps(session, entity) + clear_on_terminal(entity)
     if was_terminal and not entity.is_terminal:
         notes += reopen_notes(session, entity)
     return notes
