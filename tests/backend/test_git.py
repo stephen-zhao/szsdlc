@@ -316,6 +316,26 @@ def test_ignored_project_files_are_reported_not_dropped_silently(configured, bar
     assert "secret-notes/a.md" not in remote_files(bare)
 
 
+
+def test_a_command_that_writes_only_ignored_files_still_reports_them(configured, bare, workdir, capsys):
+    run("init")
+    store = configured.project_sdlc_store_dir
+    (store / ".gitignore").write_text("work-items/\nviews/\n")
+    git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "views", "work-items", cwd=store)  # never tracked
+    assert backend.sync(configured, "ignore").ok is False  # the ignored views are reported
+    assert not configured.has_unsent_changes()  # so the next command changes only ignored files
+    capsys.readouterr()
+    assert run("new", "work_item", "--title", "ignored thing") == 0
+    err = capsys.readouterr().err
+    assert "ignored by the repository" in err and "check-ignore" in err
+
+
+def test_a_command_with_nothing_ignored_and_nothing_to_send_stays_silent(configured, bare, workdir, capsys):
+    run("init")
+    assert backend.sync(configured, "first").ok
+    assert backend.sync(configured, "again", only_if_changed=True) is None
+
+
 def test_an_unclonable_url_is_a_config_error(user, workdir, tmp_path):
     write_settings(user, {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(tmp_path / "nowhere")})
     with pytest.raises(ConfigError, match="could not clone"):

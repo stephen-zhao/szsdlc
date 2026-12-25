@@ -949,7 +949,10 @@ def sync(backend: Backend, reason: str, *, only_if_changed: bool = False) -> Syn
     """Sync one project sdlc store. None when there was nothing to do."""
     with _locked(backend.project_sdlc_store_dir):
         if only_if_changed and not backend.has_unsent_changes():
-            return None
+            # Nothing to send, but a command may have written only files the
+            # repository ignores: say so, as a sync would, without one (WI-0086).
+            unsyncable = getattr(backend, "unsyncable_report", None)
+            return unsyncable() if unsyncable is not None else None
         return backend.sync(reason)
 
 

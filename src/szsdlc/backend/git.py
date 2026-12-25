@@ -498,6 +498,18 @@ class GitBackend(RetiredNames):
             except GitError:  # pragma: no cover - git itself is failing
                 pass
 
+    def unsyncable_report(self) -> SyncReport | None:
+        """The ignored-files report a sync would give, read locally; None when there are none.
+
+        `has_unsent_changes` does not count ignored files, so a command that
+        wrote only those skips its sync, and with it this report (WI-0086).
+        """
+        if not (self.project_sdlc_store_dir / ".git").exists():
+            return None
+        report = SyncReport()
+        self._check_ignored(report)
+        return None if report.ok else report
+
     def _check_ignored(self, report: SyncReport) -> None:
         """Name project files the repository's ignore rules keep out of every sync.
 
