@@ -662,6 +662,8 @@ def _record_project_sdlc_store(backend: Backend, asset_root: Path | None = None)
     root = backend.project_sdlc_root
     if root is None or not config_module.config_path_for(Path(root)).is_file():
         return
+    if asset_root is not None and is_home_folder(asset_root):
+        asset_root = None  # the store is still recorded; `~` is not linked to it (WI-0087)
     path = _project_sdlc_stores_path()
     # Compared under the lock, so a prune running at the same time is never
     # undone by a stale "nothing changed": a write only on change.
@@ -724,6 +726,26 @@ def project_sdlc_store_for(path: Path | str | None) -> Backend | None:
     return _restore(*found) if found else None
 
 
+def is_home_folder(path: Path | str) -> bool:
+    """Whether `path` is the user's home folder: never a project's asset root (WI-0087).
+
+    Running a command from `~` (or from a dotfiles checkout at `~`) is not
+    working on a project's code, and `~` contains every clone szsdlc manages.
+    """
+    try:
+        return Path(os.path.abspath(path)) == Path(os.path.abspath(Path.home()))
+    except (RuntimeError, OSError):  # no home to compare with
+        return False
+
+
+def _selects(asset: Path, store_dir: Path) -> bool:
+    """Whether `asset`'s own settings select the store kept in `store_dir`."""
+    try:
+        return Path(os.path.abspath(resolve(asset).project_sdlc_store_dir)) == store_dir
+    except (ConfigError, OSError):
+        return False
+
+
 def _record_decides(path: Path | str | None) -> Backend | None:
     """The recorded store `path` is inside, when that store is kept away from its asset roots.
 
@@ -735,6 +757,12 @@ def _record_decides(path: Path | str | None) -> Backend | None:
     settings, and a `workdir` store *is* its asset root, so neither is kept
     away. A store with no asset roots recorded yet (migrated, or recorded by a
     caller outside szsdlc) is taken to be kept away: nothing says otherwise.
+
+    An asset root that contains the store only incidentally does not count
+    (WI-0087): the home folder never does, and any other counts only when its
+    own settings select this same store. Otherwise a recorded `~` would hand
+    every clone under it to settings, which read the clone as its own asset
+    root and refuse it.
     """
     here = Path(os.path.abspath(path or Path.cwd()))
     found = _recorded_entry(here)
@@ -745,7 +773,8 @@ def _record_decides(path: Path | str | None) -> Backend | None:
     if not (here == store_dir or store_dir in here.parents):
         return None
     assets = [Path(a) for a in entry.get("asset_roots") or []]
-    if any(store_dir == a or a in store_dir.parents for a in assets):
+    holding = [a for a in assets if (store_dir == a or a in store_dir.parents) and not is_home_folder(a)]
+    if any(store_dir == a or _selects(a, store_dir) for a in holding):
         return None
     return _restore(root, entry)
 
@@ -767,12 +796,17 @@ def stale_project_sdlc_stores(record: dict[str, dict] | None = None) -> list[tup
             found.append(("store", root, f"project sdlc store {root} no longer exists"))
             continue
         for asset in entry.get("asset_roots") or []:
-            if not Path(asset).is_dir():
+            if is_home_folder(asset):
+                found.append(("home", asset, f"asset root {asset} of {root} is the home folder, "
+                                             f"which is never a project's asset root"))
+            elif not Path(asset).is_dir():
                 found.append(("asset_root", asset, f"asset root {asset} of {root} no longer exists"))
             elif links.get(asset) != root:
                 found.append(("listed", asset, f"asset root {asset} is listed under {root} but linked elsewhere"))
     for asset, root in sorted(links.items()):
-        if root not in stores:
+        if is_home_folder(asset) and asset not in ((stores.get(root) or {}).get("asset_roots") or []):
+            found.append(("home", asset, f"asset root {asset} is the home folder, linked to {root}"))
+        elif root not in stores:
             found.append(("link", asset, f"asset root {asset} is linked to {root}, which is not recorded"))
         elif asset not in (stores[root].get("asset_roots") or []):
             found.append(("link", asset, f"asset root {asset} is linked to {root}, which does not list it"))
@@ -795,7 +829,7 @@ def prune_project_sdlc_stores() -> list[str]:
                 stores.pop(key, None)
                 for asset in [a for a, r in links.items() if r == key]:
                     links.pop(asset)
-            elif kind == "asset_root":  # gone: from every list, and its link
+            elif kind in ("asset_root", "home"):  # gone, or never an asset root: from every list, and its link
                 for entry in stores.values():
                     entry["asset_roots"] = [a for a in entry.get("asset_roots", []) if a != key]
                 links.pop(key, None)

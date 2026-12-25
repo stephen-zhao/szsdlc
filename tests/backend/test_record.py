@@ -290,3 +290,67 @@ def test_a_record_that_cannot_be_written_never_fails_init(home, tmp_path, monkey
     assert run("backend") == 0
     out = capsys.readouterr().out
     assert re.search(r"^  record +.*cannot be read", out, re.MULTILINE)  # said by szsdlc backend
+
+
+# -- the home folder is never an asset root (WI-0087) -----------------------------
+@pytest.fixture
+def home_with_git(home, remote, monkeypatch):
+    """Git selected by user settings, and HOME the folder holding szsdlc's clones."""
+    write_settings(home / "settings.json", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(remote)})
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+def commits(remote: Path) -> int:
+    return int(git("--git-dir", str(remote), "rev-list", "--count", "main").strip() or 0)
+
+
+def test_a_command_run_from_home_does_not_record_it_or_break_the_clone(home_with_git, tmp_path, remote, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    git("init", "--quiet", str(app))
+    monkeypatch.chdir(app)
+    assert run("init") == 0
+    clone = Path(record()["asset_roots"][str(app)])
+    assert home_with_git in clone.parents  # the clone lives under the home folder
+    monkeypatch.chdir(home_with_git)
+    run("list")  # the trigger: a command run from ~
+    assert str(home_with_git) not in record()["asset_roots"]
+    assert all(str(home_with_git) not in e["asset_roots"] for e in record()["project_sdlc_stores"].values())
+    before = commits(remote)
+    monkeypatch.chdir(clone)
+    assert run("capture", "in the clone, after") == 0
+    assert commits(remote) == before + 1  # sent
+
+
+def test_a_home_folder_already_recorded_is_ignored_reported_and_pruned(home_with_git, tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    git("init", "--quiet", str(app))
+    monkeypatch.chdir(app)
+    assert run("init") == 0
+    data = record()
+    root = data["asset_roots"][str(app)]
+    data["project_sdlc_stores"][root]["asset_roots"].append(str(home_with_git))  # as szsdlc 0.2.24 wrote it
+    data["asset_roots"][str(home_with_git)] = root
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+    clone = Path(data["project_sdlc_stores"][root]["dir"])
+    assert backend._record_decides(clone / ".szsdlc").type == "git"  # the record still decides
+    assert [kind for kind, _, _ in backend.stale_project_sdlc_stores()] == ["home"]
+    backend.prune_project_sdlc_stores()
+    assert str(home_with_git) not in record()["asset_roots"]
+    assert record()["project_sdlc_stores"][root]["asset_roots"] == [str(app)]
+
+
+def test_an_asset_root_containing_the_clone_whose_settings_select_another_store_does_not_count(
+        home, tmp_path, remote, monkeypatch):
+    code = asset_root(tmp_path, "code", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(remote)})
+    monkeypatch.chdir(code)
+    assert run("init") == 0
+    data = record()
+    root = data["asset_roots"][str(code)]
+    clone = Path(data["project_sdlc_stores"][root]["dir"])
+    above = clone.parent  # an unrelated folder above the clone, with no settings of its own
+    data["project_sdlc_stores"][root]["asset_roots"].append(str(above))
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+    assert backend._record_decides(clone / ".szsdlc").type == "git"

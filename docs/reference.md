@@ -521,14 +521,18 @@ szsdlc records every project it runs on, whatever its sdlc backend type, in
   inside a project sdlc store dir kept away from its asset roots (Claude editing
   a file inside a clone, where settings would take the clone itself for an
   asset root). A store nested inside one of its asset roots is reached by that
-  root's settings, and a `workdir` store is its asset root. Readers that list
-  projects read it too.
+  root's settings, and a `workdir` store is its asset root. An asset root that
+  contains a store only incidentally does not count: one counts only when its
+  own settings select that store. Readers that list projects read it too.
+- **Never the home folder:** a command run from `~` records nothing for it,
+  since `~` is not a project's code and contains every managed clone.
 - **Best effort:** recording never blocks a command. A record that cannot be
   read is left exactly as it is (never overwritten), and `szsdlc backend` says
   so, with the fix.
 - **Stale entries are reported, never removed silently:** `szsdlc backend` says
   how many entries no longer hold (a project sdlc root or dir that is gone, an
-  asset root that is gone, a list and a link that disagree), `validate` warns
+  asset root that is gone, the home folder recorded as an asset root by an
+  older szsdlc, a list and a link that disagree), `validate` warns
   about those of its own project (`stale-record`), and `szsdlc backend prune`
   removes them, one line per entry. A drive that is not mounted keeps its
   entries until you prune.
