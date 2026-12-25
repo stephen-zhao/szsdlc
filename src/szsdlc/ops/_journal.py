@@ -37,8 +37,11 @@ def latest_dropped_reason(entity: Entity) -> str | None:
     if path is None or not path.is_file():
         return None
     found = None
-    for line in path.read_bytes().decode("utf-8").splitlines():
-        match = _DROPPED.match(line)
-        if match:
-            found = match.group("reason")
+    # Line by line, and forgiving of bad bytes as `Entity.read_artifact` is:
+    # a long or damaged journal must not stop `show`.
+    with path.open(encoding="utf-8", errors="replace") as journal:
+        for line in journal:
+            match = _DROPPED.match(line.rstrip("\n"))
+            if match:
+                found = match.group("reason")
     return found

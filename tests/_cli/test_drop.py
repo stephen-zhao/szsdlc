@@ -151,3 +151,47 @@ def test_a_type_with_nowhere_to_keep_it_still_echoes_the_reason(make_project, ca
     assert code == 0
     assert output == "WI-0001: ready → dropped (reason: not needed)\n"
     assert json.loads(invoke("show", "WI-0001", "--json")[1])["dropped_reason"] is None
+
+
+@pytest.fixture
+def journalled(make_project, capsys):
+    """A dynamic type that keeps a journal: the shipped `idea` does not."""
+    config = make_project({"entity_types": {"idea": {
+        "artifacts": ["journal.md"], "journal_artifact": "journal.md"}}})
+
+    def invoke(*argv):
+        code = main(["-C", str(config.root), *argv])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    invoke.config = config
+    return invoke
+
+
+def test_a_reason_earns_a_dynamic_entity_its_directory(journalled, no_stdin):
+    journalled("capture", "a thought")
+    code, _, err = journalled("drop", "IDEA-0001", "--reason", "covered elsewhere")
+    assert code == 0, err
+    idea = entities(journalled.config).by_text("IDEA-0001")
+    assert idea.layout == "directory"
+    assert idea.read_artifact("journal.md").rstrip().endswith(
+        "dropped (inbox → dropped): covered elsewhere")
+
+
+def test_a_refused_drop_moves_nothing(journalled, no_stdin):
+    journalled("capture", "a thought")
+    journalled("refine", "IDEA-0001", "--into", "work_item", "--title", "W")
+    layout = entities(journalled.config).by_text("IDEA-0001").layout
+    code, _, _ = journalled("drop", "IDEA-0001", "--reason", "changed my mind")
+    assert code == 3
+    assert entities(journalled.config).by_text("IDEA-0001").layout == layout
+
+
+def test_show_survives_a_journal_with_bad_bytes(run, project, no_stdin):
+    _ready_item(run)
+    run("drop", "WI-0001", "--reason", "covered")
+    path = entities(project).by_text("WI-0001").artifact_path("journal.md")
+    path.write_bytes(b"- 2026-01-01 \xff\xfe broken\n" + path.read_bytes())
+    code, output, err = run("show", "WI-0001", "--json")
+    assert code == 0, err
+    assert json.loads(output)["dropped_reason"] == "covered"

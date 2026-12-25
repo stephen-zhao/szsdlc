@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..errors import BadInput
+from ..model import relayout
 from . import _journal, _status, _views
 from ._precondition import entity_for
 from ._project import Project
@@ -59,16 +60,23 @@ def drop(params: DropParams, project: Project) -> DropResult:
 
     # Through the same checked move as `set`: the workflow's edges and the
     # target's gates apply, and so do the effects of reaching a terminal state.
+    workflow_module.check(entity, status)
+    artifact = entity.type.journal_artifact
+    if artifact and entity.home is None and entity.type.is_dynamic_layout:
+        # As `log` does: a reason worth keeping earns the entity its directory.
+        # Only once the move is known to be legal, so a refusal moves nothing.
+        entity = relayout(project.config, project.ids, entity, "directory")
     was_terminal = entity.is_terminal
     workflow_module.move(entity, status)
     # Kept wherever the type has room: the field holds the latest drop, the
     # journal the history, as `forced_reason` and its journal line do.
     if "dropped_reason" in entity.type.fields:
         entity.set_field("dropped_reason", reason)
-    artifact = entity.type.journal_artifact
-    if artifact and entity.artifact_path(artifact) is not None:
-        _journal.append_journal(entity, artifact, _journal.dropped_line(before, status, reason))
     notes = _status.after_status_change(project, entity, was_terminal)
     entity.save()
+    # After the save, so a failure above leaves no reason for a drop that
+    # never happened.
+    if artifact and entity.artifact_path(artifact) is not None:
+        _journal.append_journal(entity, artifact, _journal.dropped_line(before, status, reason))
     _views.redraw(project)
     return DropResult(entity.id.text, before, status, reason, tuple(notes))
