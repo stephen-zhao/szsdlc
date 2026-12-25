@@ -811,6 +811,7 @@ Fixtures the CLI's tests share are in `tests/_cli/conftest.py`.
 | `skills/decide/SKILL.md` | Author a decision entity |
 | `skills/roadmap/SKILL.md` | Propose horizon and sequence changes, apply via `schedule` |
 | `skills/trace/SKILL.md` | Answer "what satisfies REQ-x / where did WI-y come from" |
+| `skills/role-engineer/SKILL.md` | A role: on a loop, claim ready work in a scope, ship it, close it when merged |
 | `bin/szsdlc`, `bin/szsdlc.cmd` | Cross-platform launchers resolving the interpreter |
 | `src/szsdlc/cli.py` | The public shim: the entry point, `python -m szsdlc.cli`, and the names other code imports |
 | `src/szsdlc/ops/` | The operations, szsdlc's in-process API: one module per operation, named and paired as `_cli`'s are, each with its params and result types; `_registry.py` names them; `_project.py` loads a project; `_refusal.py` gives refusals as data; `_precondition`, `_views`, `_listing` and `_paths` are what mutations and listings share; `_status`, `_journal` and `_queries` are the domain helpers |

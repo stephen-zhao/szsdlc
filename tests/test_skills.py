@@ -6,8 +6,8 @@ Two failure modes matter here and neither is caught by reading:
    that command was renamed. The model then burns a turn on a usage error and
    trusts the next instruction less. Every `szsdlc …` line in every skill is
    parsed by the real parser below.
-2. **Bloat.** The budget is 50 lines because a skill is read in full, by a
-   model, on every invocation. Budgets that are not asserted are aspirations.
+2. **Bloat.** A skill is read in full, by a model, on every invocation, so
+   each kind has a budget. Budgets that are not asserted are aspirations.
 """
 
 from __future__ import annotations
@@ -28,13 +28,22 @@ SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
 EXPECTED = {
     "capture", "refine", "spike", "design", "plan",
     "execute", "close", "decide", "roadmap", "trace",
+    # Roles: a whole job on a loop, composed from the stage skills above.
+    "role-engineer",
 }
 
-#: Mutating skills the model must not invoke on its own initiative. Both write
+#: Mutating skills the model must not invoke on its own initiative. Each writes
 #: to the project *and* to the codebase, so they are typed deliberately.
-MUST_NOT_SELF_INVOKE = {"execute", "close"}
+MUST_NOT_SELF_INVOKE = {"execute", "close", "role-engineer"}
 
-LINE_BUDGET = 50
+#: A primitive wraps judgment around one stage: 50 lines and 12 commands.
+#: A role (`role-…`) does a whole job by composing the primitives, so it gets
+#: more room — but still a budget, because it is re-read on every tick.
+BUDGETS = {"primitive": (50, 12), "role": (120, 20)}
+
+
+def kind(path: Path) -> str:
+    return "role" if path.parent.name.startswith("role-") else "primitive"
 
 #: `szsdlc …` as it appears in prose: fenced, inline in backticks, or bare.
 COMMAND_LINE = re.compile(r"szsdlc [^`\n]+")
@@ -116,7 +125,8 @@ def test_frontmatter_carries_nothing_unrecognised(skill):
 
 def test_within_the_line_budget(skill):
     lines = skill.read_text(encoding="utf-8").splitlines()
-    assert len(lines) <= LINE_BUDGET, f"{len(lines)} lines"
+    budget = BUDGETS[kind(skill)][0]
+    assert len(lines) <= budget, f"{len(lines)} lines, budget {budget}"
 
 
 def test_procedure_did_not_migrate_out_of_the_cli(skill):
@@ -127,7 +137,7 @@ def test_procedure_did_not_migrate_out_of_the_cli(skill):
     skill drifting across that line.
     """
     body = frontmatter(skill)[1]
-    assert len(COMMAND_LINE.findall(body)) <= 12
+    assert len(COMMAND_LINE.findall(body)) <= BUDGETS[kind(skill)][1]
 
 
 # ---------------------------------------------------------------------------
