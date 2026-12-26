@@ -228,6 +228,13 @@ class Backend(Protocol):
     def has_unsent_changes(self) -> bool:
         """Whether there are local changes this sdlc backend has not yet sent."""
 
+    # Optional, so not declared as a member a backend must have:
+    # `unsyncable_report() -> SyncReport | None` is what a sync would say about
+    # local files it can never send (the git backend: ignored ones), read
+    # locally. With nothing unsent, a command that changed something asks for
+    # it, so files it wrote that will never be sent are still reported
+    # (WI-0086). A backend without it reports nothing there.
+
     def sync(self, reason: str) -> SyncReport:
         """Send unsent changes and take in others', as this sdlc backend defines.
 

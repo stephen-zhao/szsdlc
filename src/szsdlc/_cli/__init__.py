@@ -184,8 +184,10 @@ def run(argv: Sequence[str] | None = None) -> int:
             # hook does: nothing records or sends a stale view. True of every
             # backend, `workdir` included, where the sync is a no-op and
             # the render is the whole of it.
+            # Only a command that changes something can have written files
+            # the repository ignores; a read never repeats the report (WI-0086).
             report = _sync.sync_project(args, args.command, only_if_changed=True,
-                                        report_unsyncable=True)
+                                        report_unsyncable=_mutates(args))
     except SzsdlcError as exc:  # pragma: no cover - settings went bad mid-command
         print(exc.render(), file=sys.stderr)
     except OSError as exc:
@@ -220,3 +222,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
         print("Fix: report this with the command you ran", file=sys.stderr)
         return EXIT_ERROR
+
+
+def _mutates(args: argparse.Namespace) -> bool:
+    """Whether this command is one of szsdlc's mutations, by the operation registry's own kind."""
+    from ..ops._registry import OPERATIONS
+
+    sub = getattr(args, "subcommand", None)
+    op = OPERATIONS.get(f"{args.command}_{sub}") if sub else None
+    op = op or OPERATIONS.get(args.command)
+    return op is not None and op.kind == "mutation"

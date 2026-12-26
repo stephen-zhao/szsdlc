@@ -328,6 +328,8 @@ def test_a_command_that_writes_only_ignored_files_still_reports_them(configured,
     assert run("new", "work_item", "--title", "ignored thing") == 0
     err = capsys.readouterr().err
     assert "ignored by the repository" in err and "check-ignore" in err
+    assert run("list") == 0  # a read changes nothing, so it does not repeat the report
+    assert "ignored by the repository" not in capsys.readouterr().err
 
 
 def test_a_command_with_nothing_ignored_and_nothing_to_send_stays_silent(configured, bare, workdir, capsys):
