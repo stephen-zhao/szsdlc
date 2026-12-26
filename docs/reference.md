@@ -93,6 +93,7 @@ link|unlink a <r> b     author or remove one edge; inverses are generated
 convert <ref> <TYPE>    reclassify, leaving a resolving tombstone
 layout <ref> <LAYOUT>   lay an entry out as a section, file or directory
 log <ref> [msg]         append a dated line to the journal artifact
+body set <ref> [text]   replace the text below the frontmatter
 schedule <ref> -H h     place on a roadmap; --after/--before/--top
 unschedule <ref>        take off the roadmap
 next                    actionable work, in roadmap order, unblocked
@@ -149,6 +150,26 @@ and no state, so it works on any workflow.
 
 `--force` is for exceptions and for a person's decision. A move a project makes
 routinely belongs in its workflow, as a `to:` entry, not in a habit of forcing.
+
+### The text of an item: `body set`
+
+```bash
+szsdlc body set WI-0042 "What it is, and why."
+szsdlc body set WI-0042 < notes.md
+szsdlc body set WI-0042                # opens $EDITOR on the body there is
+```
+
+Replaces the whole body, the Markdown below the frontmatter, and leaves the
+frontmatter byte for byte. Editing the file by hand is still fine; this is for
+a caller that should not touch files, such as a viewer.
+
+- An empty text is refused, so a failed pipe cannot erase a body.
+- `$EDITOR` starts from the current body. If the item changes while it is
+  open, the write is refused. Whenever a write from the editor is refused, or
+  the editor itself fails, the text typed is kept in a file the refusal names.
+- Entries that share one file (the `section` layout, as ideas do) are split at
+  headings that name an id, so a body holding `## IDEA-0002` is refused there.
+  Any other heading, or level, is fine.
 
 ### Who holds an item: `assignee`
 
@@ -736,7 +757,7 @@ a command, or is a form with a `<placeholder>` to fill in.
 | `unknown_reference` | `UnknownReference` (a `BadInput`); its fix names the nearest id | 2 |
 | `refused` | `Refused`: a gate or workflow rule declined | 3 |
 | `validation_failed` | `ValidationFailed` | 4 |
-| `stale_precondition` | `StalePrecondition` (a `Refused`) | 3; the CLI never sends a precondition |
+| `stale_precondition` | `StalePrecondition` (a `Refused`) | 3; the CLI sends one only from `body set`'s editor |
 | `config_error` | `ConfigError` | 5 |
 | `internal` | `InternalError`, or anything unexpected | 1 |
 
@@ -752,7 +773,7 @@ mutation of an existing entity takes an optional `expect`. Given `expect`, the
 mutation refuses with `stale_precondition`, writing nothing, if the entity no
 longer hashes to it. A caller that reads, then writes, can't silently
 overwrite a change made in between, such as an agent running the CLI on the
-same tree. The CLI never passes one.
+same tree. The CLI passes one only when `body set` opens `$EDITOR`.
 
 ## Development
 

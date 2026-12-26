@@ -28,6 +28,7 @@ SAMPLES = {
     "convert": (["convert", "WI-0001", "spike"], "convert"),
     "layout": (["layout", "WI-0001", "directory"], "layout"),
     "log": (["log", "WI-0001", "a note"], "log"),
+    "body set": (["body", "set", "WI-0001", "What it is."], "body_set"),
     "schedule": (["schedule", "WI-0002", "--horizon", "now", "--after", "WI-0001",
                   "--roadmap", "main"], "schedule"),
     "unschedule": (["unschedule", "WI-0002", "--roadmap", "main"], "unschedule"),

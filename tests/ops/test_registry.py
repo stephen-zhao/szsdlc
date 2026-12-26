@@ -17,7 +17,7 @@ def test_every_operation_is_registered_with_its_shapes():
         "log", "schedule", "unschedule", "refine", "drop", "show", "list", "next",
         "inbox", "trace", "context", "standards", "validate", "render", "sync",
         "refresh", "backend", "backend_prune", "project_sdlc_stores", "init", "location",
-        "assignee", "assignee_set", "assignee_clear"}
+        "assignee", "assignee_set", "assignee_clear", "body_set"}
     for op in ops.OPERATIONS.values():
         assert dataclasses.is_dataclass(op.params) and dataclasses.is_dataclass(op.result)
         assert op.kind in ("query", "mutation")
@@ -42,7 +42,7 @@ def test_queries_are_queries_and_mutations_are_mutations():
 def test_a_mutation_that_changes_an_entity_takes_a_precondition():
     for name in ("set", "tag", "untag", "link", "unlink", "convert", "layout", "log",
                  "schedule", "unschedule", "refine", "drop", "assignee_set",
-                 "assignee_clear"):
+                 "assignee_clear", "body_set"):
         assert "expect" in ops.OPERATIONS[name].schema(), name
 
 

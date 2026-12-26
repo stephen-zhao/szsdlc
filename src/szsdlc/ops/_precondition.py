@@ -10,9 +10,9 @@ from ._project import Project
 def check(entity: Entity, expect: str | None) -> None:
     """Refuse when `expect` is given and `entity` no longer hashes to it.
 
-    Called before anything is written. The CLI never passes `expect`: a
-    command runs on what is there. A caller that showed something, then
-    writes it, passes the `hash` it was shown.
+    Called before anything is written. A CLI command runs on what is there,
+    so it passes no `expect`. A caller that showed something, then writes it,
+    passes the `hash` it was shown; `body set` is one when it opens `$EDITOR`.
     """
     if expect is not None and entity.content_hash() != expect:
         raise StalePrecondition(
