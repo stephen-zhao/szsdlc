@@ -843,7 +843,15 @@ def prune_project_sdlc_stores() -> list[str]:
                 stores.pop(key, None)
                 for asset in [a for a, r in links.items() if r == key]:
                     links.pop(asset)
-            elif kind in ("asset_root", "home", "incidental"):  # gone, or never an asset root: lists and link
+            elif kind == "incidental":  # listed by a store it does not select: only there, and that link
+                wrong = {store_root for store_root, entry in stores.items()
+                         if key in (entry.get("asset_roots") or [])
+                         and _incidental(Path(key), Path(entry.get("dir") or store_root))}
+                for store_root in wrong:
+                    stores[store_root]["asset_roots"] = [a for a in stores[store_root]["asset_roots"] if a != key]
+                if links.get(key) in wrong:
+                    links.pop(key)
+            elif kind in ("asset_root", "home"):  # gone, or never an asset root: from every list, and its link
                 for entry in stores.values():
                     entry["asset_roots"] = [a for a in entry.get("asset_roots", []) if a != key]
                 links.pop(key, None)
