@@ -31,7 +31,11 @@ def wants_editor(given: str | None) -> bool:
 
 def read_from_editor(initial: str = "", *, nothing_to: str = "capture",
                      fix: str = 'szsdlc capture "the thought"') -> str:
-    """What `$EDITOR` saved, starting from `initial`."""
+    """What `$EDITOR` saved, starting from `initial`.
+
+    An editor that fails (a crash, or `:cq` in vim) is refused, and anything
+    typed is left in its file: it was not meant as the finished text.
+    """
     editor = os.environ.get("SZSDLC_EDITOR") or os.environ.get("EDITOR")
     if not editor:
         raise BadInput(
@@ -40,10 +44,19 @@ def read_from_editor(initial: str = "", *, nothing_to: str = "capture",
         )
     handle, name = tempfile.mkstemp(suffix=".md", prefix=f"szsdlc-{nothing_to}-")
     os.close(handle)
+    keep = False
     try:
         if initial:
             Path(name).write_text(initial, encoding="utf-8")
-        subprocess.run([*editor.split(), name], check=False)
+        subprocess.run([*editor.split(), name], check=True)
         return Path(name).read_text(encoding="utf-8")
+    except subprocess.CalledProcessError as exc:
+        keep = Path(name).read_text(encoding="utf-8") != initial
+        raise BadInput(
+            f"nothing to {nothing_to}: the editor exited with status {exc.returncode}."
+            + (f" Your text is kept in {name}" if keep else ""),
+            fix=fix,
+        ) from exc
     finally:
-        os.unlink(name)
+        if not keep:
+            os.unlink(name)

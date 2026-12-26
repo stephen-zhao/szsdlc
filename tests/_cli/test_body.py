@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,40 @@ def test_a_change_made_while_the_editor_was_open_is_kept(run, seeded, project, e
     kept = Path(re.search(r"kept in (\S+)", err).group(1))
     assert kept.read_text(encoding="utf-8") == "Typed here.\n"
     kept.unlink()
+
+
+def test_a_draft_refused_for_its_content_is_kept(run, seeded, editor):
+    run("capture", "a thought")
+    draft = "One\n\n## IDEA-0009 — two\n"
+    editor(lambda path: path.write_text(draft, encoding="utf-8"))
+    code, _, err = run("body", "set", "IDEA-0001")
+    assert code == EXIT_BAD_INPUT and "would start another entry" in err
+    assert len(err.strip().splitlines()) <= 3
+    kept = Path(re.search(r"kept in (\S+)", err).group(1))
+    assert kept.read_text(encoding="utf-8") == draft
+    kept.unlink()
+
+
+@pytest.mark.parametrize("typed", ["Half a dra", None], ids=["changed", "unchanged"])
+def test_an_editor_that_fails_writes_nothing(run, seeded, project, editor, typed):
+    """`:cq` in vim, or a crash: what is in the file was not meant to be saved."""
+    run("body", "set", "WI-0001", "As it was.")
+
+    def fail(path):
+        if typed:
+            path.write_text(typed, encoding="utf-8")
+        raise subprocess.CalledProcessError(1, ["stand-in-editor"])
+
+    editor(fail)
+    code, output, err = run("body", "set", "WI-0001")
+    assert (code, output) == (EXIT_BAD_INPUT, "")
+    assert "the editor exited with status 1" in err
+    assert body_of(project) == "As it was."
+    assert ("kept in" in err) == bool(typed)
+    if typed:
+        kept = Path(re.search(r"kept in (\S+)", err).group(1))
+        assert kept.read_text(encoding="utf-8") == typed
+        kept.unlink()
 
 
 def test_no_text_and_no_editor_is_refused_not_hung(run, seeded, monkeypatch, no_stdin):

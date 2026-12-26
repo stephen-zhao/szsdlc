@@ -223,7 +223,7 @@ class Document:
         """
         if not self.ok:
             raise FrontmatterError(self.error or "unparseable")
-        lines = text.replace("\r\n", "\n").replace("\r", "\n").rstrip().split("\n")
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n").split("\n")
         while lines and not lines[0].strip():
             lines.pop(0)
         self.body = "".join(line + self.newline for line in ["", *lines]) if lines else ""

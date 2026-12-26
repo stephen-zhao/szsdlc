@@ -6,7 +6,7 @@ import argparse
 import os
 import tempfile
 
-from ..errors import StalePrecondition
+from ..errors import SzsdlcError
 from ..ops import Project, body
 from ._input import read_from_editor, read_text_input, wants_editor
 from ._output import out
@@ -39,9 +39,10 @@ def run_set(args: argparse.Namespace) -> int:
         fix=f"szsdlc body set {entity.id.text} <text>")
     try:
         return _write(args)
-    except StalePrecondition as exc:
-        raise StalePrecondition(f"{exc.problem} Your text is kept in {_keep(args.text)}",
-                                fix=exc.fix) from exc
+    except SzsdlcError as exc:
+        if args.text.strip():
+            exc.problem += f" Your text is kept in {_keep(args.text)}"
+        raise
 
 
 def _write(args: argparse.Namespace) -> int:

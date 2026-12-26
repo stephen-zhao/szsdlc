@@ -54,6 +54,11 @@ def test_writing_back_what_was_read_changes_nothing(root):
     assert path.read_bytes() == before
 
 
+def test_trailing_spaces_are_the_authors(root):
+    done = ops.call("body_set", {"ref": "WI-0001", "body": "One  \ntwo  \n\n\n"}, root)
+    assert done.body == "\nOne  \ntwo  \n"
+
+
 def test_a_rule_in_the_body_is_not_frontmatter(root):
     text = "Above\n\n---\nid: WI-9999\n---\n\nBelow"
     ops.call("body_set", {"ref": "WI-0001", "body": text}, root)

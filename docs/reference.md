@@ -165,7 +165,8 @@ a caller that should not touch files, such as a viewer.
 
 - An empty text is refused, so a failed pipe cannot erase a body.
 - `$EDITOR` starts from the current body. If the item changes while it is
-  open, the write is refused, and the text typed is kept in a file it names.
+  open, the write is refused. Whenever a write from the editor is refused, or
+  the editor itself fails, the text typed is kept in a file the refusal names.
 - Entries that share one file (the `section` layout, as ideas do) are split at
   headings that name an id, so a body holding `## IDEA-0002` is refused there.
   Any other heading, or level, is fine.
