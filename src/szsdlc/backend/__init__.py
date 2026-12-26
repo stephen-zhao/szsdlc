@@ -694,12 +694,18 @@ def _recorded_entry(path: Path | str | None) -> tuple[str, dict] | None:
         return None
     here = Path(os.path.abspath(path))
     lineage = (here, *here.parents)
+    holder = _holding_store(stores, lineage)
     for candidate in lineage:
         root = links.get(str(candidate))
         # A home folder linked by an older szsdlc is not an asset root (WI-0087):
         # following it would hand every clone under ~ to one project's store.
-        if root is not None and isinstance(stores.get(root), dict) and not is_home_folder(candidate):
-            return root, stores[root]
+        if root is None or not isinstance(stores.get(root), dict) or is_home_folder(candidate):
+            continue
+        # Nor is a folder that only happens to contain another store's dir:
+        # inside that dir, the store kept there serves.
+        if holder is not None and holder[0] != root and candidate in holder[2].parents:
+            return holder[0], holder[1]
+        return root, stores[root]
     for candidate in lineage:
         if isinstance(stores.get(str(candidate)), dict):
             return str(candidate), stores[str(candidate)]
@@ -710,6 +716,18 @@ def _recorded_entry(path: Path | str | None) -> tuple[str, dict] | None:
             return holding[0], stores[holding[0]]
         if holding:
             return None  # shared by several projects: none of them is this path's
+    return None
+
+
+def _holding_store(stores: dict[str, Any], lineage: tuple[Path, ...]) -> tuple[str, dict, Path] | None:
+    """The one store whose project sdlc store dir is nearest above (or is) the path, with that dir."""
+    for candidate in lineage:
+        holding = [root for root, entry in stores.items()
+                   if isinstance(entry, dict) and Path(entry.get("dir") or root) == candidate]
+        if len(holding) == 1:
+            return holding[0], stores[holding[0]], candidate
+        if holding:
+            return None
     return None
 
 
@@ -743,18 +761,23 @@ def is_home_folder(path: Path | str) -> bool:
         return False
 
 
-def _selects(asset: Path, store_dir: Path) -> bool:
-    """Whether `asset`'s own settings select the store kept in `store_dir`."""
+def _selects(asset: Path, store_dir: Path) -> bool | None:
+    """Whether `asset`'s own settings select the store kept in `store_dir`; None when they cannot be read."""
     try:
         return Path(os.path.abspath(resolve(asset).project_sdlc_store_dir)) == store_dir
     except (ConfigError, OSError):
-        return False
+        return None
 
 
 def _incidental(asset: Path, store_dir: Path) -> bool:
-    """Whether `asset` contains `store_dir` only incidentally: above it, and its settings select another store."""
+    """Whether `asset` contains `store_dir` only incidentally: above it, and its settings select another store.
+
+    Settings that cannot be read say nothing either way, so the entry is not
+    called incidental: a settings file being repaired must not cost an asset
+    root its record.
+    """
     store_dir = Path(os.path.abspath(store_dir))
-    return store_dir != asset and asset in store_dir.parents and not _selects(asset, store_dir)
+    return store_dir != asset and asset in store_dir.parents and _selects(asset, store_dir) is False
 
 
 def _record_decides(path: Path | str | None) -> Backend | None:
@@ -838,19 +861,28 @@ def prune_project_sdlc_stores() -> list[str]:
         stores = {key: dict(value) for key, value in record["project_sdlc_stores"].items()}
         links = dict(record["asset_roots"])
         removed: list[str] = []
+        # Incidental entries first: repairing one can relink the folder to the
+        # store that does select it, which settles a `listed` finding about it.
+        for kind, key, problem in [s for s in stale if s[0] == "incidental"]:
+            wrong = {store_root for store_root, entry in stores.items()
+                     if key in (entry.get("asset_roots") or [])
+                     and _incidental(Path(key), Path(entry.get("dir") or store_root))}
+            for store_root in wrong:
+                stores[store_root]["asset_roots"] = [a for a in stores[store_root]["asset_roots"] if a != key]
+            if links.get(key) in wrong or key not in links:
+                links.pop(key, None)
+                keeping = [r for r, entry in stores.items() if key in (entry.get("asset_roots") or [])]
+                if len(keeping) == 1:
+                    links[key] = keeping[0]
+            removed.append(f"removed: {problem}")
+        if removed:  # what still does not hold, after those repairs
+            stale = [s for s in stale_project_sdlc_stores({"project_sdlc_stores": stores, "asset_roots": links})
+                     if s[0] != "incidental"]
         for kind, key, problem in stale:
             if kind == "store":
                 stores.pop(key, None)
                 for asset in [a for a, r in links.items() if r == key]:
                     links.pop(asset)
-            elif kind == "incidental":  # listed by a store it does not select: only there, and that link
-                wrong = {store_root for store_root, entry in stores.items()
-                         if key in (entry.get("asset_roots") or [])
-                         and _incidental(Path(key), Path(entry.get("dir") or store_root))}
-                for store_root in wrong:
-                    stores[store_root]["asset_roots"] = [a for a in stores[store_root]["asset_roots"] if a != key]
-                if links.get(key) in wrong:
-                    links.pop(key)
             elif kind in ("asset_root", "home"):  # gone, or never an asset root: from every list, and its link
                 for entry in stores.values():
                     entry["asset_roots"] = [a for a in entry.get("asset_roots", []) if a != key]

@@ -423,3 +423,63 @@ def test_pruning_an_incidental_entry_keeps_the_store_it_belongs_to(home_with_git
     assert after["asset_roots"][str(code)] == y_root  # Y keeps its link
     assert str(code) in after["project_sdlc_stores"][y_root]["asset_roots"]
     assert str(code) not in after["project_sdlc_stores"][x_root]["asset_roots"]
+
+
+def _code_using_y_holding_x(tmp_path, monkeypatch):
+    """`/code` uses store Y and holds store X's clone; returns (code, x_dir, y_root, x_root)."""
+    first, second = tmp_path / "x.git", tmp_path / "y.git"
+    for remote in (first, second):
+        git("init", "--bare", "--quiet", "--initial-branch=main", str(remote))
+    code = tmp_path / "code"
+    code.mkdir()
+    git("init", "--quiet", str(code))
+    write_settings(code / ".claude" / "settings.json", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(second)})
+    monkeypatch.chdir(code)
+    assert run("init") == 0
+    y_root = record()["asset_roots"][str(code)]
+    x_dir = code / "x-clone"
+    git("clone", "--quiet", str(first), str(x_dir))
+    (x_dir / ".szsdlc").mkdir()
+    x_root = str(x_dir / ".szsdlc")
+    data = record()
+    data["project_sdlc_stores"][x_root] = {**data["project_sdlc_stores"][y_root], "dir": str(x_dir),
+                                           "asset_roots": []}
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+    return code, x_dir, y_root, x_root
+
+
+def _edit_record(change):
+    data = record()
+    change(data)
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_pruning_an_incidental_link_hands_the_folder_to_the_store_that_selects_it(home_with_git, tmp_path,
+                                                                               monkeypatch):
+    code, _, y_root, x_root = _code_using_y_holding_x(tmp_path, monkeypatch)
+
+    def wrong_link(data):
+        data["project_sdlc_stores"][x_root]["asset_roots"] = [str(code)]
+        data["asset_roots"][str(code)] = x_root  # linked to the store it only contains
+    _edit_record(wrong_link)
+    assert sorted(kind for kind, _, _ in backend.stale_project_sdlc_stores()) == ["incidental", "listed"]
+    backend.prune_project_sdlc_stores()
+    after = record()
+    assert after["asset_roots"][str(code)] == y_root
+    assert str(code) in after["project_sdlc_stores"][y_root]["asset_roots"]
+    assert str(code) not in after["project_sdlc_stores"][x_root]["asset_roots"]
+    assert backend.stale_project_sdlc_stores() == []
+
+
+def test_inside_a_clone_its_own_store_serves_not_a_link_above_it(home_with_git, tmp_path, monkeypatch):
+    code, x_dir, y_root, x_root = _code_using_y_holding_x(tmp_path, monkeypatch)
+    assert backend._recorded_entry(x_dir)[0] == x_root
+    assert backend._recorded_entry(x_dir / "deeper")[0] == x_root
+    assert backend._recorded_entry(code)[0] == y_root
+
+
+def test_unreadable_settings_do_not_make_an_asset_root_incidental(home_with_git, tmp_path, monkeypatch):
+    code, _, y_root, x_root = _code_using_y_holding_x(tmp_path, monkeypatch)
+    _edit_record(lambda data: data["project_sdlc_stores"][x_root].update(asset_roots=[str(code)]))
+    (code / ".claude" / "settings.json").write_text("{not json", encoding="utf-8")
+    assert "incidental" not in [kind for kind, _, _ in backend.stale_project_sdlc_stores()]
