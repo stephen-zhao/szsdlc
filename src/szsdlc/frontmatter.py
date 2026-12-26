@@ -215,6 +215,19 @@ class Document:
             del self._lines[start:end]
         self.data.pop(key, None)
 
+    def set_body(self, text: str) -> None:
+        """Replace everything after the frontmatter, which is left byte for byte.
+
+        `text` is set off by one blank line and ends with one newline, in the
+        file's own line ending, so writing back what was read changes nothing.
+        """
+        if not self.ok:
+            raise FrontmatterError(self.error or "unparseable")
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").rstrip().split("\n")
+        while lines and not lines[0].strip():
+            lines.pop(0)
+        self.body = "".join(line + self.newline for line in ["", *lines]) if lines else ""
+
     # -- rendering ----------------------------------------------------------
 
     def render(self) -> str:

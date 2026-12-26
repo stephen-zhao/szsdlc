@@ -31,7 +31,7 @@ from ._refusal import Call, fix_call, refusal_to_data
 from ._registry import OPERATIONS, Operation, call
 # Imported for their registrations, in the CLI's order.
 from . import (  # noqa: F401  isort: skip
-    capture, refine, inbox, drop, init, new, set_, tag, link, convert, layout, log,
+    capture, refine, inbox, drop, init, new, set_, tag, link, convert, layout, log, body,
     schedule, next_, show, context, list_, trace, standards, render, sync, refresh,
     validate, backend, location, assignee,
 )
