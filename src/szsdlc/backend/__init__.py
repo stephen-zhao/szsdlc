@@ -228,6 +228,13 @@ class Backend(Protocol):
     def has_unsent_changes(self) -> bool:
         """Whether there are local changes this sdlc backend has not yet sent."""
 
+    # Optional, so not declared as a member a backend must have:
+    # `unsyncable_report() -> SyncReport | None` is what a sync would say about
+    # local files it can never send (the git backend: ignored ones), read
+    # locally. With nothing unsent, a command that changed something asks for
+    # it, so files it wrote that will never be sent are still reported
+    # (WI-0086). A backend without it reports nothing there.
+
     def sync(self, reason: str) -> SyncReport:
         """Send unsent changes and take in others', as this sdlc backend defines.
 
@@ -945,11 +952,19 @@ def locate(start: Path | str | None = None) -> Backend | None:
     return backend if Path(backend.project_sdlc_store_dir).is_dir() else None
 
 
-def sync(backend: Backend, reason: str, *, only_if_changed: bool = False) -> SyncReport | None:
-    """Sync one project sdlc store. None when there was nothing to do."""
+def sync(backend: Backend, reason: str, *, only_if_changed: bool = False,
+         report_unsyncable: bool = False) -> SyncReport | None:
+    """Sync one project sdlc store. None when there was nothing to do.
+
+    With `only_if_changed` and nothing unsent, `report_unsyncable` asks the
+    backend, locally, for what a sync would have said about files it cannot
+    send (ignored ones): a terminal command that wrote only those still hears
+    of them (WI-0086). That report, or None, is returned instead.
+    """
     with _locked(backend.project_sdlc_store_dir):
         if only_if_changed and not backend.has_unsent_changes():
-            return None
+            unsyncable = getattr(backend, "unsyncable_report", None)
+            return unsyncable() if report_unsyncable and unsyncable is not None else None
         return backend.sync(reason)
 
 
@@ -978,12 +993,12 @@ def in_claude_turn() -> bool:
 
 
 def sync_at(start: Path | str | None, reason: str, *,
-            only_if_changed: bool = False) -> SyncReport | None:
-    """Sync the project sdlc store serving `start`; None when there is none."""
+            only_if_changed: bool = False, report_unsyncable: bool = False) -> SyncReport | None:
+    """Sync the project sdlc store serving `start`; None when there is none. See `sync`."""
     backend = locate(start)
     if backend is None:
         return None
-    return sync(backend, reason, only_if_changed=only_if_changed)
+    return sync(backend, reason, only_if_changed=only_if_changed, report_unsyncable=report_unsyncable)
 
 
 def describe_problem(report: SyncReport | None) -> str | None:
