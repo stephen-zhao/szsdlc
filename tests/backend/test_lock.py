@@ -60,7 +60,24 @@ def test_two_processes_never_hold_the_lock_at_once_without_fcntl(tmp_path, monke
     assert spans[1]["in"] >= spans[0]["out"], f"both held the lock at once: {spans}"
 
 
-def test_a_thread_that_holds_the_lock_takes_it_again(tmp_path, isolated_settings):
+def lock_attempts(monkeypatch, thread):
+    """An event set when `thread` is about to wait for a lock file."""
+    import threading
+
+    from szsdlc import backend
+
+    trying, real = threading.Event(), backend._lock_file
+
+    def lock_file(handle):
+        if threading.current_thread() is thread:
+            trying.set()
+        return real(handle)
+
+    monkeypatch.setattr(backend, "_lock_file", lock_file)
+    return trying
+
+
+def test_a_thread_that_holds_the_lock_takes_it_again(tmp_path, isolated_settings, monkeypatch):
     """A mutation syncs inside itself (WI-0085). The inner exit must not let go."""
     import threading
 
@@ -76,7 +93,9 @@ def test_a_thread_that_holds_the_lock_takes_it_again(tmp_path, isolated_settings
     with _locked(tmp_path):
         with _locked(tmp_path):
             pass
+        trying = lock_attempts(monkeypatch, waiting)
         waiting.start()
+        assert trying.wait(10), "the other thread never tried for the lock"
         assert not entered.wait(0.3), "another thread got in while the lock was held"
     assert entered.wait(10)
     waiting.join(10)
@@ -93,12 +112,12 @@ def test_the_store_lock_is_the_one_a_sync_takes(configured, workdir, monkeypatch
         pass
     assert taken == [configured.project_sdlc_store_dir]
     run("init")
-    taken.clear()
     for start in (workdir, configured.project_sdlc_root):
-        with backend.store_lock(start):
-            pass
-        backend.sync_at(start, "a hook")
-    assert set(taken) == {configured.project_sdlc_store_dir}
+        for take in (lambda at: backend.store_lock(at),
+                     lambda at: backend.sync_at(at, "a hook")):
+            taken.clear()
+            take(start)
+            assert taken == [configured.project_sdlc_store_dir]
 
 
 def test_settings_that_name_no_backend_lock_nothing_and_still_refuse(user, workdir):

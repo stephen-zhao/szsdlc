@@ -46,7 +46,7 @@ def run(session, reason: str, *, only_if_changed: bool = False,
     """Render `session`'s project, then sync its backend.
 
     Args:
-        session: A loaded project — `config`, `store` and `ids`.
+        session: A loaded `Project`. Rendering reads its entities again.
         reason: What this sync is for; a git backend uses it as the
             commit subject, so it reads as history: "turn end", not "sync".
         only_if_changed: Skip the sync when the store holds nothing unsent
@@ -87,15 +87,16 @@ def render(session, *, keep_hand_edited: bool = False) -> Exception | None:
     between reporting it and ignoring it without having to choose between
     reporting it and working.
 
-    Holds the store's lock, so entities are read and views written with no
-    write in between (WI-0085). That needs `session.store` not to have been
-    read before: a `Project` reads it on first use, which is here.
+    Holds the store's lock and reads the entities inside it, so no write lands
+    between reading them and writing the views (WI-0085). What `session` had
+    read before is forgotten: it may predate a write made while this waited.
     """
     from . import render as render_module
     from .graph import Graph
 
     try:
         with backend_module.store_lock(session.config.root):
+            session.forget()
             graph = Graph(session.config, session.store, session.ids)
             render_module.render(session.config, session.store, graph,
                                  should_keep_hand_edited=keep_hand_edited)
