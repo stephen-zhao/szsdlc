@@ -49,7 +49,8 @@ def run(session, reason: str, *, only_if_changed: bool = False,
         session: A loaded project — `config`, `store` and `ids`.
         reason: What this sync is for; a git backend uses it as the
             commit subject, so it reads as history: "turn end", not "sync".
-        only_if_changed: Skip entirely when the store holds nothing unsent.
+        only_if_changed: Skip the sync when the store holds nothing unsent
+            (but see `report_unsyncable`, which still reads locally then).
         keep_hand_edited: Leave a generated file whose body no longer matches
             its own hash. Set by the turn-end hook, which nobody asked for and
             which cannot recover text it overwrites.

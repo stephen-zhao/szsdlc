@@ -509,21 +509,24 @@ class GitBackend(RetiredNames):
             return None
         report = SyncReport()
         try:
-            self._check_ignored(report)
+            self._check_ignored(report, strict=True)
         except GitError as exc:  # the command worked; a failed check is a report, not a crash
             report.problem = f"could not check for ignored files ({self._redacted(exc)})."
             report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} status"
         return None if report.ok else report
 
-    def _check_ignored(self, report: SyncReport) -> None:
+    def _check_ignored(self, report: SyncReport, *, strict: bool = False) -> None:
         """Name project files the repository's ignore rules keep out of every sync.
+
+        `strict` raises `GitError` when git cannot list them, for a caller whose
+        only answer is this check; a sync has its own report and goes on.
 
         They are not forced in: the repository's `.gitignore` is its owner's
         statement of what it holds. But a sync that silently leaves project
         files behind is worse than one that says so.
         """
         listed = self._git("ls-files", "--others", "--ignored", "--exclude-standard",
-                           "--directory", "--", self.subdir or ".", check=False)
+                           "--directory", "--", self.subdir or ".", check=strict)
         ignored = [line for line in listed.stdout.splitlines() if line.strip()]
         if ignored:
             count = len(ignored)

@@ -326,6 +326,7 @@ def test_a_command_that_writes_only_ignored_files_still_reports_them(configured,
     assert not configured.has_unsent_changes()  # so the next command changes only ignored files
     capsys.readouterr()
     assert run("new", "work_item", "--title", "ignored thing") == 0
+    assert list((store / "work-items").glob("*ignored-thing*"))  # written, and only to ignored files
     err = capsys.readouterr().err
     assert "ignored by the repository" in err and "check-ignore" in err
     assert run("list") == 0  # a read changes nothing, so it does not repeat the report
@@ -903,3 +904,11 @@ def test_a_fix_line_quotes_the_ignored_file_it_names(tmp_path):
     report = GitBackend.restore(store, {"url": str(tmp_path / "remote.git")}).unsyncable_report()
     assert report is not None and report.fix
     assert shlex.split(report.fix) == ["git", "-C", str(store), "check-ignore", "-v", "--", name]
+
+
+def test_an_ignored_files_check_that_git_cannot_run_is_reported(tmp_path):
+    from szsdlc.backend.git import GitBackend
+    store = tmp_path / "store"
+    (store / ".git").mkdir(parents=True)  # looks like a repository; git cannot read it
+    report = GitBackend.restore(store, {"url": str(tmp_path / "remote.git")}).unsyncable_report()
+    assert report is not None and "could not check for ignored files" in report.problem
