@@ -80,8 +80,8 @@ class Refused(SzsdlcError):
 class StalePrecondition(Refused):
     """A mutation's ``expect`` hash no longer matches the file it would change.
 
-    The CLI never sends a precondition, so it never sees this; a caller that
-    read, then wrote, learns that someone else wrote in between.
+    The CLI sends one only from `body set`'s editor. A caller that read, then
+    wrote, learns that someone else wrote in between.
     """
 
     refusal_class = "stale_precondition"

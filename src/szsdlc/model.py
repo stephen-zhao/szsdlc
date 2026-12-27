@@ -281,6 +281,21 @@ class Entity:
     def unset_field(self, name: str) -> None:
         self.doc.unset(name)
 
+    def set_body(self, text: str) -> None:
+        self.doc.set_body(text)
+
+    def splitting_heading(self, text: str) -> str | None:
+        """The first heading in `text` that would start another entry, or None.
+
+        Only a `section` entity has one: its body shares a file whose entries
+        are delimited by headings that parse as an id, so writing such a
+        heading into a body would cut this entry in two.
+        """
+        if self.layout != "section":
+            return None
+        _, found = sections.split(text, lambda name: self._section_name(name) is not None)
+        return found[0].name if found else None
+
     def set_status(self, status: str) -> None:
         """Writes the status. Gates and transition rules live in workflow.py —
         this is the mechanism, not the policy."""
