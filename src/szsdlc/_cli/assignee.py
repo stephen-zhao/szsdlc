@@ -51,7 +51,9 @@ def _git(*args: str) -> str | None:
     """One line from git in the working directory, or None outside a repo."""
     try:
         done = subprocess.run(["git", *args], capture_output=True, text=True,
-                              timeout=10, check=False)
+                              timeout=10, check=False,
+                              # As in the git backend: no console window of its own on Windows.
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return None
     line = done.stdout.strip()

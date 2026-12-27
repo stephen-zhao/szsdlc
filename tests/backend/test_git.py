@@ -7,6 +7,7 @@ import json
 import pytest
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -934,7 +935,7 @@ def test_without_git_an_existing_clone_is_not_called_foreign(configured, bare, w
     assert "kept in a git repository" in err and "git is not installed" in err and "Fix: install" in err
     assert "remove" not in err and "no origin" not in err
     for report in (configured.sync("later"), configured.refresh()):
-        assert "git is not installed" in report.problem and report.fix.startswith("install git")
+        assert "git is not installed" in report.problem and report.fix.lower().startswith("install git")
     assert (configured.project_sdlc_store_dir / ".szsdlc" / "config.yml").is_file()
 
 
@@ -946,7 +947,9 @@ def test_without_git_a_first_clone_says_so_and_leaves_nothing(configured, bare, 
     assert not configured.project_sdlc_store_dir.exists()
 
 
-@pytest.mark.parametrize("platform, says", [("win32", "Git for Windows"), ("linux", "install git (")])
+@pytest.mark.parametrize("platform, says", [
+    ("win32", "winget install --id Git.Git -e"), ("darwin", "xcode-select --install"),
+    ("linux", "install git (")])
 def test_the_missing_git_fix_names_what_to_install(configured, without_git, monkeypatch, platform, says):
     from szsdlc.backend import git as module
     without_git()
@@ -954,6 +957,30 @@ def test_the_missing_git_fix_names_what_to_install(configured, without_git, monk
     with pytest.raises(ConfigError) as refused:
         configured._require_git()
     assert says in refused.value.fix
+
+
+def test_without_git_asking_for_unsent_changes_says_so_too(configured, bare, workdir, without_git):
+    """A refresh asks this first, so the guidance has to come from here as well."""
+    assert run("init") == 0
+    without_git()
+    with pytest.raises(ConfigError, match="git is not installed"):
+        configured.has_unsent_changes()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs a fake git through its execute bit")
+@pytest.mark.parametrize("fake", ["not a program", "#!/bin/sh\necho broken >&2\nexit 126\n"])
+def test_a_git_that_cannot_run_is_not_read_as_a_foreign_clone(configured, bare, workdir, tmp_path, monkeypatch,
+                                                              capsys, fake):
+    """git is found but fails: its silence is not "no origin", and removing the clone is not the fix."""
+    assert run("init") == 0
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "git").write_text(fake)
+    (tmp_path / "bin" / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    capsys.readouterr()
+    assert run("list") == 5
+    err = capsys.readouterr().err
+    assert "git could not read the clone" in err and "no origin" not in err and "remove" not in err
 
 
 def test_git_never_opens_a_console_window_on_windows(configured, monkeypatch):
