@@ -161,6 +161,9 @@ ERROR_CASES = [
     ("drop-no-reason", None, ("drop", "IDEA-0001"), EXIT_BAD_INPUT),
     ("log-no-journal", None, ("log", "REQ-0001", "x"), EXIT_BAD_INPUT),
     ("capture-empty", None, ("capture",), EXIT_BAD_INPUT),
+    ("body-empty", None, ("body", "set", "WI-0001"), EXIT_BAD_INPUT),
+    ("body-splits-section", None, ("body", "set", "IDEA-0001", "One\n\n## IDEA-0009 — two"),
+     EXIT_BAD_INPUT),
     ("refine-typed", None, ("refine", "WI-0001", "--into", "spike"), EXIT_BAD_INPUT),
     ("refine-into-intake", None, ("refine", "IDEA-0001", "--into", "idea"),
      EXIT_BAD_INPUT),
@@ -280,6 +283,7 @@ MUTATIONS = [
     (("refine", "IDEA-0001", "--into", "work_item", "--title", "W"), 1),
     (("drop", "IDEA-0001", "--reason", "covered elsewhere"), 1),
     (("log", "WI-0001", "a note"), 0),
+    (("body", "set", "WI-0001", "What it is.\n\nAnd why."), 1),
 ]
 
 
@@ -314,7 +318,8 @@ def test_a_mutation_reports_its_result_within_budget(tmp_path, invoke, argv, bud
 #: Back to 29 when `commit` was withdrawn. Raised to 30 for `refresh` (WI-0047):
 #: the one operation that takes the latest without sending anything is the
 #: opposite of `sync` in the way that matters, so it cannot share its line.
-HELP_BUDGET = 31
+#: Raised to 32 for `body` (WI-0088): it writes prose, and `set` writes fields.
+HELP_BUDGET = 32
 
 #: (argv, max lines). The audit table in REQ-0012 (szsdlc-szsdlc) is the specification;
 #: a command that outgrows its budget fails here.

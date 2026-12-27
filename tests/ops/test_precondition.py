@@ -34,6 +34,7 @@ def test_show_gives_the_hash_a_write_passes(root):
     ("schedule", {"horizon": "now"}),
     ("unschedule", {}),
     ("drop", {"reason": "covered"}),
+    ("body_set", {"body": "Rewritten."}),
 ])
 def test_a_stale_precondition_refuses_and_writes_nothing(root, name, params):
     ref = "WI-0002"

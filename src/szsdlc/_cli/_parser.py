@@ -43,6 +43,7 @@ COMMANDS: list[tuple[str, str]] = [
     ("convert <ref> <TYPE>", "reclassify, leaving a resolving tombstone"),
     ("layout <ref> <LAYOUT>", "lay an entry out as a section, file or directory"),
     ("log <ref> [msg]", "append a dated line to the journal artifact"),
+    ("body set <ref> [text]", "replace the text below the frontmatter"),
     ("schedule <ref> -H h", "place on a roadmap; --after/--before/--top"),
     ("unschedule <ref>", "take off the roadmap"),
     ("next", "actionable work, in roadmap order, unblocked"),
