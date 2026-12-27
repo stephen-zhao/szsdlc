@@ -41,6 +41,7 @@ def run(session, reason: str, *, only_if_changed: bool = False,
         keep_hand_edited: bool = False,
         should_render: bool = True,
         on_render_error: Callable[[Exception], None] | None = None,
+        report_unsyncable: bool = False,
         ) -> SyncReport | None:
     """Render `session`'s project, then sync its backend.
 
@@ -48,7 +49,8 @@ def run(session, reason: str, *, only_if_changed: bool = False,
         session: A loaded project — `config`, `store` and `ids`.
         reason: What this sync is for; a git backend uses it as the
             commit subject, so it reads as history: "turn end", not "sync".
-        only_if_changed: Skip entirely when the store holds nothing unsent.
+        only_if_changed: Skip the sync when the store holds nothing unsent
+            (but see `report_unsyncable`, which still reads locally then).
         keep_hand_edited: Leave a generated file whose body no longer matches
             its own hash. Set by the turn-end hook, which nobody asked for and
             which cannot recover text it overwrites.
@@ -60,15 +62,21 @@ def run(session, reason: str, *, only_if_changed: bool = False,
             Tolerance is the default, not silence: a caller that can say
             something useful about a failed draw gets the chance to.
 
+        report_unsyncable: With `only_if_changed` and nothing unsent, still
+            report files the backend cannot send, such as ignored ones. Set
+            by the terminal path, which has no turn-end sync to say it.
+
     Returns:
-        The backend's report, or None when there was nothing to do.
+        The backend's report, or None when there was nothing to do (or, with
+        `report_unsyncable`, the report on files it cannot send).
     """
     if should_render:
         failure = render(session, keep_hand_edited=keep_hand_edited)
         if failure is not None and on_render_error is not None:
             on_render_error(failure)
     return backend_module.sync_at(session.config.root, reason,
-                                  only_if_changed=only_if_changed)
+                                  only_if_changed=only_if_changed,
+                                  report_unsyncable=report_unsyncable)
 
 
 def render(session, *, keep_hand_edited: bool = False) -> Exception | None:
