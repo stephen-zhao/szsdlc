@@ -70,13 +70,14 @@ def run(session, reason: str, *, only_if_changed: bool = False,
         The backend's report, or None when there was nothing to do (or, with
         `report_unsyncable`, the report on files it cannot send).
     """
-    if should_render:
-        failure = render(session, keep_hand_edited=keep_hand_edited)
-        if failure is not None and on_render_error is not None:
-            on_render_error(failure)
-    return backend_module.sync_at(session.config.root, reason,
-                                  only_if_changed=only_if_changed,
-                                  report_unsyncable=report_unsyncable)
+    with backend_module.store_lock(session.config.root):  # drawn and sent as one step
+        if should_render:
+            failure = render(session, keep_hand_edited=keep_hand_edited)
+            if failure is not None and on_render_error is not None:
+                on_render_error(failure)
+        return backend_module.sync_at(session.config.root, reason,
+                                      only_if_changed=only_if_changed,
+                                      report_unsyncable=report_unsyncable)
 
 
 def render(session, *, keep_hand_edited: bool = False) -> Exception | None:
@@ -85,14 +86,19 @@ def render(session, *, keep_hand_edited: bool = False) -> Exception | None:
     Returns what went wrong rather than raising it, so a caller chooses
     between reporting it and ignoring it without having to choose between
     reporting it and working.
+
+    Holds the store's lock, so entities are read and views written with no
+    write in between (WI-0085). That needs `session.store` not to have been
+    read before: a `Project` reads it on first use, which is here.
     """
     from . import render as render_module
     from .graph import Graph
 
     try:
-        graph = Graph(session.config, session.store, session.ids)
-        render_module.render(session.config, session.store, graph,
-                             should_keep_hand_edited=keep_hand_edited)
+        with backend_module.store_lock(session.config.root):
+            graph = Graph(session.config, session.store, session.ids)
+            render_module.render(session.config, session.store, graph,
+                                 should_keep_hand_edited=keep_hand_edited)
     except Exception as exc:  # noqa: BLE001 - never break a caller over a redraw
         return exc
     return None

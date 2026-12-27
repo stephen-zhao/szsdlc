@@ -11,6 +11,8 @@ import subprocess
 import sys
 import textwrap
 
+from .conftest import run, write_settings
+
 CHILD = textwrap.dedent('''
     import errno, os, sys, time, types
     try:
@@ -56,3 +58,56 @@ def test_two_processes_never_hold_the_lock_at_once_without_fcntl(tmp_path, monke
         spans.append(times)
     assert spans[1]["trying"] < spans[0]["out"], "the second tried only after the first let go"
     assert spans[1]["in"] >= spans[0]["out"], f"both held the lock at once: {spans}"
+
+
+def test_a_thread_that_holds_the_lock_takes_it_again(tmp_path, isolated_settings):
+    """A mutation syncs inside itself (WI-0085). The inner exit must not let go."""
+    import threading
+
+    from szsdlc.backend import _locked
+
+    entered = threading.Event()
+
+    def other():
+        with _locked(tmp_path):
+            entered.set()
+
+    waiting = threading.Thread(target=other, daemon=True)
+    with _locked(tmp_path):
+        with _locked(tmp_path):
+            pass
+        waiting.start()
+        assert not entered.wait(0.3), "another thread got in while the lock was held"
+    assert entered.wait(10)
+    waiting.join(10)
+
+
+def test_the_store_lock_is_the_one_a_sync_takes(configured, workdir, monkeypatch):
+    """From the asset root and from inside the store alike, before and after it exists."""
+    from szsdlc import backend
+
+    taken = []
+    real = backend._locked
+    monkeypatch.setattr(backend, "_locked", lambda path: (taken.append(path), real(path))[1])
+    with backend.store_lock(workdir):  # nothing cloned yet
+        pass
+    assert taken == [configured.project_sdlc_store_dir]
+    run("init")
+    taken.clear()
+    for start in (workdir, configured.project_sdlc_root):
+        with backend.store_lock(start):
+            pass
+        backend.sync_at(start, "a hook")
+    assert set(taken) == {configured.project_sdlc_store_dir}
+
+
+def test_settings_that_name_no_backend_lock_nothing_and_still_refuse(user, workdir):
+    import pytest
+
+    from szsdlc import backend, ops
+
+    write_settings(user, {"SZSDLC_BACKEND": "nonsense"})
+    with backend.store_lock(workdir):
+        pass
+    with pytest.raises(ops.ConfigError):
+        ops.call("capture", {"text": "x"}, str(workdir))
