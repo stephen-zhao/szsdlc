@@ -290,3 +290,196 @@ def test_a_record_that_cannot_be_written_never_fails_init(home, tmp_path, monkey
     assert run("backend") == 0
     out = capsys.readouterr().out
     assert re.search(r"^  record +.*cannot be read", out, re.MULTILINE)  # said by szsdlc backend
+
+
+# -- the home folder is never an asset root (WI-0087) -----------------------------
+@pytest.fixture
+def home_with_git(home, remote, monkeypatch):
+    """Git selected by user settings, and HOME the folder holding szsdlc's clones."""
+    write_settings(home / "settings.json", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(remote)})
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+def commits(remote: Path) -> int:
+    return int(git("--git-dir", str(remote), "rev-list", "--count", "main").strip() or 0)
+
+
+def test_a_command_run_from_home_does_not_record_it_or_break_the_clone(home_with_git, tmp_path, remote, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    git("init", "--quiet", str(app))
+    monkeypatch.chdir(app)
+    assert run("init") == 0
+    clone = Path(record()["asset_roots"][str(app)])
+    assert home_with_git in clone.parents  # the clone lives under the home folder
+    monkeypatch.chdir(home_with_git)
+    assert run("list") == 0  # the trigger: a command run from ~
+    assert str(home_with_git) not in record()["asset_roots"]
+    assert all(str(home_with_git) not in e["asset_roots"] for e in record()["project_sdlc_stores"].values())
+    before = commits(remote)
+    monkeypatch.chdir(clone)
+    assert run("capture", "in the clone, after") == 0
+    assert commits(remote) == before + 1  # sent
+
+
+def test_a_home_folder_already_recorded_is_ignored_reported_and_pruned(home_with_git, tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    git("init", "--quiet", str(app))
+    monkeypatch.chdir(app)
+    assert run("init") == 0
+    data = record()
+    root = data["asset_roots"][str(app)]
+    data["project_sdlc_stores"][root]["asset_roots"].append(str(home_with_git))  # as szsdlc 0.2.24 wrote it
+    data["asset_roots"][str(home_with_git)] = root
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+    clone = Path(data["project_sdlc_stores"][root]["dir"])
+    decided = backend._record_decides(clone / ".szsdlc")  # the record still decides
+    assert decided.project_sdlc_store_dir == clone and str(decided.project_sdlc_root) == root
+    assert [kind for kind, _, _ in backend.stale_project_sdlc_stores()] == ["home"]
+    backend.prune_project_sdlc_stores()
+    assert str(home_with_git) not in record()["asset_roots"]
+    assert record()["project_sdlc_stores"][root]["asset_roots"] == [str(app)]
+
+
+def test_an_asset_root_containing_the_clone_whose_settings_select_another_store_does_not_count(
+        home, tmp_path, remote, monkeypatch):
+    code = asset_root(tmp_path, "code", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(remote)})
+    monkeypatch.chdir(code)
+    assert run("init") == 0
+    data = record()
+    root = data["asset_roots"][str(code)]
+    clone = Path(data["project_sdlc_stores"][root]["dir"])
+    above = clone.parent  # an unrelated folder above the clone, with no settings of its own
+    data["project_sdlc_stores"][root]["asset_roots"].append(str(above))
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+    decided = backend._record_decides(clone / ".szsdlc")
+    assert decided.project_sdlc_store_dir == clone and str(decided.project_sdlc_root) == root
+    assert [kind for kind, _, _ in backend.stale_project_sdlc_stores()] == ["incidental"]  # surfaced for repair
+    backend.prune_project_sdlc_stores()
+    assert record()["project_sdlc_stores"][root]["asset_roots"] == [str(code)]
+
+
+def test_an_old_home_link_to_one_store_does_not_hide_another_clones_store(home_with_git, tmp_path, monkeypatch):
+    first, second = tmp_path / "first.git", tmp_path / "second.git"
+    clones = {}
+    for name, remote in (("one", first), ("two", second)):
+        git("init", "--bare", "--quiet", "--initial-branch=main", str(remote))
+        app = tmp_path / name
+        app.mkdir()
+        git("init", "--quiet", str(app))
+        write_settings(app / ".claude" / "settings.json", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(remote)})
+        monkeypatch.chdir(app)
+        assert run("init") == 0
+        clones[name] = record()["asset_roots"][str(app)]
+    data = record()
+    data["asset_roots"][str(home_with_git)] = clones["one"]  # as an older szsdlc linked ~
+    data["project_sdlc_stores"][clones["one"]]["asset_roots"].append(str(home_with_git))
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+    two_dir = Path(data["project_sdlc_stores"][clones["two"]]["dir"])
+    decided = backend._record_decides(two_dir / ".szsdlc")
+    assert decided is not None and decided.project_sdlc_store_dir == two_dir
+
+
+def test_a_home_folder_reached_through_a_symlink_is_not_recorded(home_with_git, tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    git("init", "--quiet", str(app))
+    monkeypatch.chdir(app)
+    assert run("init") == 0
+    alias = tmp_path / "home-link"
+    alias.symlink_to(home_with_git)
+    monkeypatch.setenv("HOME", str(alias))  # HOME spelt through a symlink; the cwd is the real path
+    monkeypatch.chdir(home_with_git)
+    assert run("list") == 0
+    assert backend.is_home_folder(home_with_git)
+    assert str(home_with_git) not in record()["asset_roots"]
+
+
+def test_pruning_an_incidental_entry_keeps_the_store_it_belongs_to(home_with_git, tmp_path, monkeypatch):
+    first, second = tmp_path / "x.git", tmp_path / "y.git"
+    for remote in (first, second):
+        git("init", "--bare", "--quiet", "--initial-branch=main", str(remote))
+    code = tmp_path / "code"
+    code.mkdir()
+    git("init", "--quiet", str(code))
+    write_settings(code / ".claude" / "settings.json", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(second)})
+    monkeypatch.chdir(code)
+    assert run("init") == 0
+    y_root = record()["asset_roots"][str(code)]  # /code legitimately uses store Y
+    # Store X's clone sits inside /code, and an older szsdlc listed /code under X too.
+    x_dir = code / "x-clone"
+    git("clone", "--quiet", str(first), str(x_dir))
+    data = record()
+    x_root = str(x_dir / ".szsdlc")
+    (x_dir / ".szsdlc").mkdir()
+    data["project_sdlc_stores"][x_root] = {**data["project_sdlc_stores"][y_root], "dir": str(x_dir),
+                                           "asset_roots": [str(code)]}
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+    assert [kind for kind, _, _ in backend.stale_project_sdlc_stores()] == ["incidental"]
+    backend.prune_project_sdlc_stores()
+    after = record()
+    assert after["asset_roots"][str(code)] == y_root  # Y keeps its link
+    assert str(code) in after["project_sdlc_stores"][y_root]["asset_roots"]
+    assert str(code) not in after["project_sdlc_stores"][x_root]["asset_roots"]
+
+
+def _code_using_y_holding_x(tmp_path, monkeypatch):
+    """`/code` uses store Y and holds store X's clone; returns (code, x_dir, y_root, x_root)."""
+    first, second = tmp_path / "x.git", tmp_path / "y.git"
+    for remote in (first, second):
+        git("init", "--bare", "--quiet", "--initial-branch=main", str(remote))
+    code = tmp_path / "code"
+    code.mkdir()
+    git("init", "--quiet", str(code))
+    write_settings(code / ".claude" / "settings.json", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(second)})
+    monkeypatch.chdir(code)
+    assert run("init") == 0
+    y_root = record()["asset_roots"][str(code)]
+    x_dir = code / "x-clone"
+    git("clone", "--quiet", str(first), str(x_dir))
+    (x_dir / ".szsdlc").mkdir()
+    x_root = str(x_dir / ".szsdlc")
+    data = record()
+    data["project_sdlc_stores"][x_root] = {**data["project_sdlc_stores"][y_root], "dir": str(x_dir),
+                                           "asset_roots": []}
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+    return code, x_dir, y_root, x_root
+
+
+def _edit_record(change):
+    data = record()
+    change(data)
+    backend._project_sdlc_stores_path().write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_pruning_an_incidental_link_hands_the_folder_to_the_store_that_selects_it(home_with_git, tmp_path,
+                                                                               monkeypatch):
+    code, _, y_root, x_root = _code_using_y_holding_x(tmp_path, monkeypatch)
+
+    def wrong_link(data):
+        data["project_sdlc_stores"][x_root]["asset_roots"] = [str(code)]
+        data["asset_roots"][str(code)] = x_root  # linked to the store it only contains
+    _edit_record(wrong_link)
+    assert sorted(kind for kind, _, _ in backend.stale_project_sdlc_stores()) == ["incidental", "listed"]
+    backend.prune_project_sdlc_stores()
+    after = record()
+    assert after["asset_roots"][str(code)] == y_root
+    assert str(code) in after["project_sdlc_stores"][y_root]["asset_roots"]
+    assert str(code) not in after["project_sdlc_stores"][x_root]["asset_roots"]
+    assert backend.stale_project_sdlc_stores() == []
+
+
+def test_inside_a_clone_its_own_store_serves_not_a_link_above_it(home_with_git, tmp_path, monkeypatch):
+    code, x_dir, y_root, x_root = _code_using_y_holding_x(tmp_path, monkeypatch)
+    assert backend._recorded_entry(x_dir)[0] == x_root
+    assert backend._recorded_entry(x_dir / "deeper")[0] == x_root
+    assert backend._recorded_entry(code)[0] == y_root
+
+
+def test_unreadable_settings_do_not_make_an_asset_root_incidental(home_with_git, tmp_path, monkeypatch):
+    code, _, y_root, x_root = _code_using_y_holding_x(tmp_path, monkeypatch)
+    _edit_record(lambda data: data["project_sdlc_stores"][x_root].update(asset_roots=[str(code)]))
+    (code / ".claude" / "settings.json").write_text("{not json", encoding="utf-8")
+    assert "incidental" not in [kind for kind, _, _ in backend.stale_project_sdlc_stores()]

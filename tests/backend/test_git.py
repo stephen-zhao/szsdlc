@@ -279,7 +279,7 @@ def test_a_clone_containing_the_working_tree_is_refused(user, workdir, tmp_path)
     (workdir / "private.txt").write_text("not for the backend")
     write_settings(workdir / ".claude" / "settings.json",
                    {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(origin), f"{GIT}CLONE_PATH": "."})
-    with pytest.raises(ConfigError, match="contains the project asset root"):
+    with pytest.raises(ConfigError, match="is itself the project asset root"):
         backend.project_sdlc_root(workdir / "sub")
     assert git("--git-dir", str(origin), "rev-list", "--all") == ""
 
