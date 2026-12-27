@@ -888,3 +888,18 @@ def test_a_clone_is_named_from_the_url_path_never_its_secrets(url, hint):
     from szsdlc.backend.git import clone_hint
 
     assert clone_hint(url) == hint
+
+
+def test_a_fix_line_quotes_the_ignored_file_it_names(tmp_path):
+    """A file name comes from the repository, so the Fix line must be safe to paste into a shell."""
+    import shlex
+    from szsdlc.backend.git import GitBackend
+    store = tmp_path / "a store"
+    store.mkdir()
+    git("init", "--quiet", str(store))
+    (store / ".gitignore").write_text("*.md\n", encoding="utf-8")
+    name = "x; touch pwned $(id).md"
+    (store / name).write_text("", encoding="utf-8")
+    report = GitBackend.restore(store, {"url": str(tmp_path / "remote.git")}).unsyncable_report()
+    assert report is not None and report.fix
+    assert shlex.split(report.fix) == ["git", "-C", str(store), "check-ignore", "-v", "--", name]

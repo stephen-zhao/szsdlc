@@ -36,6 +36,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -336,7 +337,7 @@ class GitBackend(RetiredNames):
         if pushurl and pushurl != self.url:
             raise ConfigError(
                 f"{local} pushes to {redact(pushurl)}, not to {redact(self.url)}.",
-                fix=f"git -C {local} config --unset remote.origin.pushurl")
+                fix=f"git -C {shlex.quote(str(local))} config --unset remote.origin.pushurl")
         if origin != self.url:
             held = f"a clone of {redact(origin)}" if origin else "a repository with no origin"
             raise ConfigError(
@@ -347,7 +348,7 @@ class GitBackend(RetiredNames):
         if wanted and head != wanted:
             raise ConfigError(
                 f"{local} has {head or 'a detached HEAD'} checked out, not {wanted}.",
-                fix=f"git -C {local} checkout {wanted}, or point "
+                fix=f"git -C {shlex.quote(str(local))} checkout {shlex.quote(wanted)}, or point "
                     "SZSDLC_BACKEND_GIT_CLONE_PATH elsewhere")
 
     def _refuse_overlap(self) -> None:
@@ -421,7 +422,7 @@ class GitBackend(RetiredNames):
             self._deadline = None
             self._abort_rebase()
             report.problem = self._redacted(exc)
-            report.fix = f"git -C {self.project_sdlc_store_dir} status"
+            report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} status"
         finally:
             self._deadline = None
         return report
@@ -452,7 +453,7 @@ class GitBackend(RetiredNames):
             except GitError as exc:
                 report.problem = (f"could not reach {redact(self.url)} ({self._redacted(exc)}); "
                                   "nothing was replaced.")
-                report.fix = f"git -C {self.project_sdlc_store_dir} fetch origin"
+                report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} fetch origin"
                 return report
             upstream = f"refs/remotes/origin/{branch}"
             if not self._ok("rev-parse", "--verify", "--quiet", upstream):
@@ -485,7 +486,7 @@ class GitBackend(RetiredNames):
             report.problem, report.fix = exc.problem, exc.fix
         except GitError as exc:
             report.problem = self._redacted(exc)
-            report.fix = f"git -C {self.project_sdlc_store_dir} status"
+            report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} status"
         finally:
             self._deadline = None
         return report
@@ -511,7 +512,7 @@ class GitBackend(RetiredNames):
             self._check_ignored(report)
         except GitError as exc:  # the command worked; a failed check is a report, not a crash
             report.problem = f"could not check for ignored files ({self._redacted(exc)})."
-            report.fix = f"git -C {self.project_sdlc_store_dir} status"
+            report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} status"
         return None if report.ok else report
 
     def _check_ignored(self, report: SyncReport) -> None:
@@ -530,7 +531,7 @@ class GitBackend(RetiredNames):
                               f"{'are' if count != 1 else 'is'} ignored by the repository "
                               f"and not synced: {ignored[0]}"
                               + (f" and {count - 1} more" if count > 1 else "") + ".")
-            report.fix = f"git -C {self.project_sdlc_store_dir} check-ignore -v {ignored[0]}"
+            report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} check-ignore -v -- {shlex.quote(ignored[0])}"
 
     def _commit(self, reason: str) -> None:
         self._git("add", "--all", timeout=LOCAL_TIMEOUT)
@@ -546,7 +547,7 @@ class GitBackend(RetiredNames):
         except GitError as exc:
             report.problem = (f"could not reach {redact(self.url)} ({self._redacted(exc)}); "
                               "changes are kept locally.")
-            report.fix = f"git -C {self.project_sdlc_store_dir} fetch origin"
+            report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} fetch origin"
             return False
         return True
 
@@ -567,7 +568,7 @@ class GitBackend(RetiredNames):
             self._git("rebase", "--abort", check=False)
             report.problem = (f"local changes conflict with origin/{branch}; "
                               "they are kept locally and were not pushed.")
-            report.fix = f"git -C {self.project_sdlc_store_dir} pull --rebase origin {branch}"
+            report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} pull --rebase origin {shlex.quote(branch)}"
             return False
         report.incoming = True
         return True
@@ -590,5 +591,5 @@ class GitBackend(RetiredNames):
                                                                       redact(self.url))
                 report.problem = (f"could not push to {redact(self.url)} ({detail}); "
                                   "changes are kept locally.")
-                report.fix = f"git -C {self.project_sdlc_store_dir} push origin HEAD:{branch}"
+                report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} push origin {shlex.quote('HEAD:' + branch)}"
             return
