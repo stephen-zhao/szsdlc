@@ -6,7 +6,9 @@ import io
 import json
 import pytest
 import shutil
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 from szsdlc import backend, hooks
 from szsdlc.errors import ConfigError
@@ -912,3 +914,58 @@ def test_an_ignored_files_check_that_git_cannot_run_is_reported(tmp_path):
     (store / ".git").mkdir(parents=True)  # looks like a repository; git cannot read it
     report = GitBackend.restore(store, {"url": str(tmp_path / "remote.git")}).unsyncable_report()
     assert report is not None and "could not check for ignored files" in report.problem
+
+
+@pytest.fixture
+def without_git(tmp_path, monkeypatch):
+    """Hide git: call it to leave PATH holding nothing."""
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    return lambda: monkeypatch.setenv("PATH", str(empty))
+
+
+def test_without_git_an_existing_clone_is_not_called_foreign(configured, bare, workdir, without_git, capsys):
+    """It used to read as "a repository with no origin", whose fix was to remove the clone and its unsent work."""
+    assert run("init") == 0
+    without_git()
+    capsys.readouterr()
+    assert run("list") == 5
+    err = capsys.readouterr().err
+    assert "kept in a git repository" in err and "git is not installed" in err and "Fix: install" in err
+    assert "remove" not in err and "no origin" not in err
+    for report in (configured.sync("later"), configured.refresh()):
+        assert "git is not installed" in report.problem and report.fix.startswith("install git")
+    assert (configured.project_sdlc_store_dir / ".szsdlc" / "config.yml").is_file()
+
+
+def test_without_git_a_first_clone_says_so_and_leaves_nothing(configured, bare, workdir, without_git, capsys):
+    without_git()
+    assert run("list") == 5
+    err = capsys.readouterr().err
+    assert "git is not installed" in err and "credentials" not in err
+    assert not configured.project_sdlc_store_dir.exists()
+
+
+@pytest.mark.parametrize("platform, says", [("win32", "Git for Windows"), ("linux", "install git (")])
+def test_the_missing_git_fix_names_what_to_install(configured, without_git, monkeypatch, platform, says):
+    from szsdlc.backend import git as module
+    without_git()
+    monkeypatch.setattr(module, "sys", SimpleNamespace(platform=platform))
+    with pytest.raises(ConfigError) as refused:
+        configured._require_git()
+    assert says in refused.value.fix
+
+
+def test_git_never_opens_a_console_window_on_windows(configured, monkeypatch):
+    """A desktop app has no console, so each git command would open one of its own."""
+    from szsdlc.backend import git as module
+    seen = []
+
+    def spy(command, **kwargs):
+        seen.append(kwargs["creationflags"])
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+    monkeypatch.setattr(module, "NO_WINDOW", 0x08000000)
+    monkeypatch.setattr(module.subprocess, "run", spy)
+    configured._git("status", cwd=module.Path("."))
+    configured._config("user.name")
+    assert seen == [0x08000000, 0x08000000]
