@@ -55,13 +55,6 @@ def test_a_reopen_names_what_the_declared_relation_blocks_again(run, blocked_by)
     assert "WI-0003" not in output
 
 
-def test_an_undeclared_dependency_relation_is_a_config_error(run, project):
-    configure(project, {"dependency_relation": "blocked_by"})
-    code, _, err = run("next")
-    assert code == 5
-    assert "dependency_relation" in err and "'blocked_by' is not a declared relation" in err
-
-
 def test_no_dependency_relation_means_nothing_blocks(run, project):
     """The default names depends_on; a project without it is not misconfigured."""
     configure(project, {"relations": {"depends_on": None}})

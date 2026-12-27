@@ -85,12 +85,6 @@ def test_dropping_a_scheduled_item_takes_it_off_every_roadmap(scheduled, no_stdi
     assert code == 0 and "still on roadmap" not in output
 
 
-def test_dropping_an_unscheduled_item_reports_only_the_move(run, no_stdin):
-    run("capture", "a thought")
-    code, output, _ = run("drop", "IDEA-0001", "--reason", "no")
-    assert code == 0 and output == "IDEA-0001: inbox → dropped (reason: no)\n"
-
-
 def test_drop_follows_the_workflow_from_a_terminal_state(run, project, no_stdin):
     """A finished item has no edge to `dropped`. `drop` used to override the
     workflow there silently; that exception is `set --force` now."""

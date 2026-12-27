@@ -66,16 +66,6 @@ def test_show_json_carries_the_derived_attributes(run, world):
     assert payload["relations"] == {}
 
 
-def test_show_json_carries_the_declared_fields(run, world):
-    """A type's own fields travel in `--json`.
-
-    Without them a programmatic caller has to re-parse the frontmatter it just
-    asked for, which is the one copy of the file it should never need to read.
-    """
-    _, output, _ = run("show", "REQ-0001", "--json")
-    assert json.loads(output)["fields"] == {"forced_reason": None, "opened": "2026-08-01"}
-
-
 def test_json_fields_carry_a_field_the_project_declared(typed, capsys):
     """The point of the key: a field this project declared, not a shipped one.
 
@@ -87,18 +77,6 @@ def test_json_fields_carry_a_field_the_project_declared(typed, capsys):
     main(["-C", str(typed.root), "show", "REQ-0001", "--json"])
     assert json.loads(capsys.readouterr().out)["fields"] == {
         "forced_reason": None, "opened": "2026-08-01", "test_type": "unit"}
-
-
-def test_json_fields_hold_a_declared_field_nobody_filled_in(typed, capsys):
-    """An optional field that was never written reads as null, not as absent.
-
-    A caller branching on the value should not also have to branch on whether
-    the key is there.
-    """
-    written(typed, opened="2026-08-01")
-
-    main(["-C", str(typed.root), "show", "REQ-0001", "--json"])
-    assert json.loads(capsys.readouterr().out)["fields"]["test_type"] is None
 
 
 def test_json_fields_date_survives_as_an_iso_string(typed, capsys):

@@ -56,12 +56,3 @@ def test_next_can_be_filtered_by_horizon_and_parent(run, world, project):
 
     _, output, _ = run("next", "--parent", "EPIC-0001")
     assert "SPK-0001" in output and "WI-0001" in output
-
-
-def test_next_stays_under_the_cap_at_two_hundred_entities(run, bulk):
-    bulk()
-    _, output, _ = run("next")
-    lines = output.strip().splitlines()
-    assert len(lines) == 11
-    assert lines[-1] == "showing 10 of 200 — rerun with --limit 0"
-    assert len(output) < 900

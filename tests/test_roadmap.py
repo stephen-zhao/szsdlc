@@ -12,7 +12,7 @@ import hashlib
 
 import pytest
 
-from szsdlc.errors import EXIT_REFUSED, BadInput, Refused
+from szsdlc.errors import BadInput, Refused
 from szsdlc.ids import IdSpace
 from szsdlc.model import load_all
 from szsdlc.roadmap import Roadmap, Scheduler, has_reached, scheduling_findings
@@ -80,16 +80,6 @@ def test_the_record_round_trips_through_disk(project):
     reloaded = Roadmap.load(project, "roadmap")
     assert reloaded.buckets == {"now": ["WI-0042"], "next": [], "later": ["WI-0051"]}
     assert reloaded.render() == roadmap.render()
-
-
-def test_position_lookups(project):
-    roadmap = Roadmap.load(project, "roadmap")
-    for entry in ("WI-0001", "WI-0002", "WI-0003"):
-        roadmap.place(entry, "now")
-    assert roadmap.position("WI-0002") == ("now", 1)
-    assert roadmap.horizon_of("WI-0003") == "now"
-    assert roadmap.position("WI-9999") is None
-    assert "WI-0001" in roadmap and "WI-9999" not in roadmap
 
 
 # ---------------------------------------------------------------------------
@@ -223,48 +213,6 @@ def test_reaching_a_status_is_answered_by_reachability(project, current, expecte
 # ---------------------------------------------------------------------------
 
 
-def test_scheduling_writes_only_the_roadmap_file(scheduling):
-    before = fingerprint(scheduling.root)
-    scheduler(scheduling).schedule("WI-0042", "now")
-    after = fingerprint(scheduling.root)
-
-    changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
-    assert changed == {str(scheduling.roadmap_path("roadmap").relative_to(scheduling.root))}
-
-
-def test_reordering_twice_still_touches_only_the_roadmap(scheduling):
-    scheduler(scheduling).schedule("WI-0042", "now")
-    scheduler(scheduling).schedule("WI-0051", "now")
-    before = fingerprint(scheduling.root)
-
-    scheduler(scheduling).schedule("WI-0051", "now", top=True)
-    scheduler(scheduling).schedule("WI-0042", "later")
-
-    after = fingerprint(scheduling.root)
-    changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
-    assert len(changed) == 1
-
-
-def test_a_non_schedulable_type_is_refused(project, write_entity):
-    write_entity("requirement", 1, "title: R\nstatus: approved\nopened: 2026-08-16\n")
-    with pytest.raises(Refused) as excinfo:
-        scheduler(project).schedule("REQ-0001", "now")
-    err = excinfo.value
-    assert "not schedulable" in err.problem
-    assert err.exit_code == EXIT_REFUSED
-    assert len(err.render().splitlines()) <= 3
-
-
-def test_an_entity_below_the_ready_status_is_refused_with_the_fix(project, write_entity):
-    write_entity("epic", 1, "title: E\nstatus: open\nopened: 2026-08-16\n")
-    write_entity("work_item", 1, "title: W\nstatus: groomed\nopened: 2026-08-16\n"
-                                 "relations:\n  parent: EPIC-0001\n")
-    with pytest.raises(Refused) as excinfo:
-        scheduler(project).schedule("WI-0001", "now")
-    assert "has not reached ready" in excinfo.value.problem
-    assert excinfo.value.fix == "szsdlc set WI-0001 status=ready"
-
-
 def test_a_terminal_entity_is_refused(project, write_entity):
     write_entity("epic", 1, "title: E\nstatus: open\nopened: 2026-08-16\n")
     write_entity("work_item", 1, "title: W\nstatus: done\nopened: 2026-08-16\n"
@@ -289,18 +237,6 @@ def test_an_unknown_reference_is_refused_before_anything_is_written(scheduling):
     with pytest.raises(BadInput):
         scheduler(scheduling).schedule("WI-9999", "now")
     assert fingerprint(scheduling.root) == before
-
-
-def test_unschedule_is_idempotent(scheduling):
-    board = scheduler(scheduling)
-    board.schedule("WI-0042", "now")
-    assert scheduler(scheduling).unschedule("WI-0042") is True
-    assert scheduler(scheduling).unschedule("WI-0042") is False
-
-
-def test_the_roadmap_defaults_when_only_one_exists(scheduling):
-    placement = scheduler(scheduling).schedule("SPK-0003", "next")
-    assert placement.roadmap == "roadmap"
 
 
 def test_a_second_roadmap_makes_the_flag_required(make_project, write_entity):

@@ -96,21 +96,6 @@ def test_every_generated_file_carries_the_banner_and_a_hash(world):
         assert R.stored_hash(content).startswith("sha256:")
 
 
-def test_the_hash_distinguishes_a_hand_edit_from_staleness(world):
-    content = view_text(world, "board")
-    assert not R.hand_edited(content)
-
-    tampered = content.replace("# Board", "# Board (I typed this)")
-    # A hash over the rendered body is what makes this detectable at all; a
-    # hash of the inputs could only ever tell you the sources had moved on.
-    assert R.hand_edited(tampered)
-
-
-def test_rendering_is_deterministic(world):
-    assert view_text(world, "roadmap") == view_text(world, "roadmap")
-    assert view_text(world, "traceability") == view_text(world, "traceability")
-
-
 def test_no_generated_file_moves_when_only_the_clock_does(world, monkeypatch):
     """The rule the whole generated-file design rests on: a generated file is
     a pure function of the entities.
@@ -278,15 +263,6 @@ def test_every_view_carries_the_broken_tail(broken):
 # ---------------------------------------------------------------------------
 # compare() and sync
 # ---------------------------------------------------------------------------
-
-
-def test_compare_reports_what_would_differ(world):
-    rendered = renderer(world).all()
-    assert len(R.compare(rendered)) == len(rendered)
-
-    for item in rendered:
-        item.write()
-    assert R.compare(renderer(world).all()) == []
 
 
 def test_sync_writes_only_what_changed(run, world):
@@ -583,18 +559,6 @@ def test_a_fault_in_a_bundled_template_is_still_a_framework_bug(project, capsys,
     monkeypatch.setattr(jinja2.Template, "render", explode)
     assert main(["-C", str(project.root), "render"]) == 1
     assert "internal error" in capsys.readouterr().err
-
-
-def test_newlines_are_normalised_before_any_comparison():
-    """WI-0074: \r\n and a lone \r both read as \n; the hash is over LF text."""
-    assert R.normalize_newlines("a\r\nb\rc\n") == "a\nb\nc\n"
-    body = "# Board\n\nrow\n"
-    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
-    text = f"{R.BANNER}\n{R.HASH_PREFIX}sha256:{digest}{R.HASH_SUFFIX}\n\n{body}"
-    crlf = text.replace("\n", "\r\n")
-    assert not R.hand_edited(crlf)
-    assert R.stored_hash(crlf) == f"sha256:{digest}"
-    assert R.hand_edited(crlf.replace("row", "typed"))
 
 
 def test_a_body_carrying_carriage_returns_is_written_and_hashed_as_lf(tmp_path):

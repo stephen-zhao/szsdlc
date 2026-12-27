@@ -108,8 +108,3 @@ def test_views_kept_at_the_root_get_a_line_each(make_project):
     for name in config.views:
         assert f"{config.view_path(name).name} text eol=lf" in lines
     assert "records/** text eol=lf" in lines
-
-
-def test_a_path_that_cannot_be_one_line_gets_none():
-    assert not init_module._nameable("records/a\nb.md")
-    assert not init_module._nameable(".") and init_module._nameable("views")

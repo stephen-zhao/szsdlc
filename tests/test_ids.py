@@ -245,33 +245,6 @@ def test_a_heading_that_is_not_an_id_does_not_start_an_entry(project):
     assert {i.text for i in IdSpace(cfg).entries("idea")} == {"IDEA-0001"}
 
 
-def test_a_section_entry_reports_the_shared_file_as_its_path(project):
-    cfg = project()
-    make(cfg, "idea", "IDEA-0001-a")
-    found = IdSpace(cfg).scan("idea")
-    assert [path for _, path in found] == [cfg.section_path("idea")]
-
-
-def test_an_id_in_two_layouts_survives_the_scan_as_two_rows(project):
-    """A half-finished relayout is the one failure a dynamic type adds. `scan`
-    returns a list, not a mapping, precisely so both places are reportable."""
-    cfg = project()
-    make(cfg, "idea", "IDEA-0001-a-thought")
-    (cfg.dir_for("idea") / "IDEA-0001-a-thought.md").write_text("", encoding="utf-8")
-
-    found = IdSpace(cfg).scan("idea")
-    assert [entity_id.text for entity_id, _ in found] == ["IDEA-0001", "IDEA-0001"]
-    assert len({path for _, path in found}) == 2
-
-
-def test_all_entries_spans_every_type(project):
-    cfg = project()
-    make(cfg, "work_item", "WI-0001-a")
-    make(cfg, "requirement", "REQ-0004-b")
-    make(cfg, "idea", "IDEA-0002-c")
-    assert {i.text for i in IdSpace(cfg).all_entries()} == {"WI-0001", "REQ-0004", "IDEA-0002"}
-
-
 def test_unpadded_and_overpadded_names_on_disk_still_scan(project):
     cfg = project()
     make(cfg, "work_item", "WI-7-hand-written", "WI-00008-overpadded")

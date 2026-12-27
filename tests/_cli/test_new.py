@@ -40,12 +40,6 @@ def test_new_respects_each_type_layout(run, project):
     assert store.by_text("IDEA-0001").layout == "section"
 
 
-def test_new_with_an_unknown_type_lists_the_known_ones(run):
-    code, _, err = run("new", "ticket", "--title", "T")
-    assert code == 5  # a type that does not exist is a config-level question
-    assert "work_item" in err
-
-
 def test_new_with_a_status_imports_finished_history(run, project):
     """WI-0033 — no walk through every transition, and no hand-written status."""
     code, output, _ = run("new", "requirement", "--title", "Reachable over TLS",

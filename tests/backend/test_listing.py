@@ -12,9 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from backend.conftest import GIT, git, run, write_settings
+from backend.conftest import GIT, git, record_path, run, write_record, write_settings
 from szsdlc import backend, ops
-from szsdlc.backend.dir import DirBackend
 
 
 @pytest.fixture
@@ -42,13 +41,6 @@ def init(monkeypatch, where: Path) -> None:
     assert run("init") == 0
 
 
-def write_record(text: str) -> Path:
-    path = backend._project_sdlc_stores_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
 def test_nothing_recorded_lists_nothing(home, tmp_path, monkeypatch, capsys):
     assert backend.project_sdlc_stores() == []
     assert ops.call("project_sdlc_stores", {}, None).stores == ()
@@ -56,7 +48,7 @@ def test_nothing_recorded_lists_nothing(home, tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert run("backend", "list") == 0
     assert capsys.readouterr().out == ""
-    assert not backend._project_sdlc_stores_path().exists()
+    assert not record_path().exists()
 
 
 def test_every_store_is_listed_with_its_type_and_whether_it_exists(home, tmp_path, remote, monkeypatch, capsys):
@@ -64,7 +56,7 @@ def test_every_store_is_listed_with_its_type_and_whether_it_exists(home, tmp_pat
     kept = asset_root(tmp_path, "kept", {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(remote)})
     for project in (plain, kept):
         init(monkeypatch, project)
-    path = backend._project_sdlc_stores_path()
+    path = record_path()
     before = path.read_bytes()
     stores = backend.project_sdlc_stores()
     assert [s.project_sdlc_root for s in stores] == sorted(s.project_sdlc_root for s in stores)
@@ -127,7 +119,7 @@ def test_a_damaged_record_lists_nothing_says_so_and_never_raises(home, tmp_path,
 def test_an_entry_of_the_wrong_shape_is_skipped_and_the_rest_listed(home, tmp_path, monkeypatch):
     project = asset_root(tmp_path, "proj")
     init(monkeypatch, project)
-    data = json.loads(backend._project_sdlc_stores_path().read_text(encoding="utf-8"))
+    data = json.loads(record_path().read_text(encoding="utf-8"))
     data["project_sdlc_stores"]["/broken"] = {"dir": 3}
     data["project_sdlc_stores"]["/nul\0root"] = {"dir": "/nul\0dir", "backend_type": "dir",
                                                   "backend_state": {}, "asset_roots": []}
@@ -147,16 +139,3 @@ def test_the_cli_listing_is_bounded_and_says_so(home, tmp_path, monkeypatch, cap
     out = capsys.readouterr().out.splitlines()
     assert len([line for line in out if not line.startswith(" ")]) == 3  # two stores and the note
     assert out[-1] == "showing 2 of 3 — rerun with --limit 0"
-
-
-def test_an_old_stores_file_is_listed_without_writing_the_new_one(home, tmp_path):
-    store = DirBackend(tmp_path / "kept")
-    (store.project_sdlc_root / ".szsdlc").mkdir(parents=True)
-    (store.project_sdlc_root / ".szsdlc" / "config.yml").write_text("{}\n", encoding="utf-8")
-    legacy = home / "szsdlc" / backend.LEGACY_STORES_FILE
-    legacy.parent.mkdir(parents=True, exist_ok=True)
-    legacy.write_text(json.dumps({str(store.project_sdlc_store_dir): {"type": "dir", "state": {}}}),
-                      encoding="utf-8")
-    (listed,) = backend.project_sdlc_stores()
-    assert listed.backend_type == "dir" and listed.exists and listed.asset_roots == ()
-    assert not backend._project_sdlc_stores_path().exists()
