@@ -61,12 +61,12 @@ def drop(params: DropParams, project: Project) -> DropResult:
     # Through the same checked move as `set`: the workflow's edges and the
     # target's gates apply, and so do the effects of reaching a terminal state.
     workflow_module.check(entity, status)
-    _journal.journal_path(entity)  # refused now, or not at all
     artifact = entity.type.journal_artifact
     if artifact and entity.home is None and entity.type.is_dynamic_layout:
         # As `log` does: a reason worth keeping earns the entity its directory.
         # Only once the move is known to be legal, so a refusal moves nothing.
         entity = relayout(project.config, project.ids, entity, "directory")
+    _journal.journal_path(entity)  # refused before the status changes, or not at all
     was_terminal = entity.is_terminal
     workflow_module.move(entity, status)
     # Kept wherever the type has room: the field holds the latest drop, the

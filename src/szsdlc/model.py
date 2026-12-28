@@ -251,7 +251,10 @@ class Entity:
             return None
         path = self.home / name
         # Resolved to compare only: callers show and join the path as written.
-        return path if path.resolve().is_relative_to(self.home.resolve()) else None
+        try:
+            return path if path.resolve().is_relative_to(self.home.resolve()) else None
+        except (OSError, RuntimeError):  # links that go round in a circle, on Python 3.12
+            return None
 
     def has_artifact(self, name: str) -> bool:
         """Present *and* non-empty. An empty design.md has not been written."""

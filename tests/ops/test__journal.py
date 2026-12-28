@@ -6,12 +6,22 @@ import os
 from pathlib import Path
 
 import pytest
+import yaml
 
 from szsdlc import ops
 from szsdlc.errors import Refused
 from szsdlc.ops._project import Project
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="links need a privilege on Windows")
+
+
+def declare(root, entity_type, artifacts, journal):
+    """Set a type's artifacts and journal in the project's config."""
+    path = Path(root) / ".szsdlc" / "config.yml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data.setdefault("entity_types", {}).setdefault(entity_type, {}).update(
+        artifacts=artifacts, journal_artifact=journal)
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
 @pytest.fixture
@@ -48,6 +58,34 @@ def test_an_artifact_that_links_out_is_not_read_and_is_reported(linked):
     assert not entity.progress.total
     found = [f for f in ops.call("validate", {}, root).rows if f.kind == "artifact-outside"]
     assert {f.fix for f in found} == {f"replace {home / name} with a file" for name in ("journal.md", "plan.md")}
+
+
+def test_a_drop_that_first_needs_a_directory_is_refused_with_its_status_unchanged(root, tmp_path_factory):
+    declare(root, "idea", ["journal.md"], "journal.md")
+    idea = ops.call("capture", {"text": "a thought"}, root).id
+    outside = tmp_path_factory.mktemp("outside") / "journal.md"
+    entity = Project(root).entity(idea)
+    assert entity.home is None
+    home = Project(root).config.dir_for("idea") / f"{idea}-a-thought"
+    home.mkdir()
+    (home / "journal.md").symlink_to(outside)
+    before = entity.status
+    with pytest.raises(Refused, match="is a link out of"):
+        ops.call("drop", {"ref": idea, "reason": "why"}, root)
+    assert Project(root).entity(idea).status == before and not outside.exists()
+
+
+def test_an_undeclared_link_out_is_reported(linked):
+    root, home, outside = linked
+    (home / "extra").symlink_to(outside)
+    assert any(row.message.startswith("extra is a link out of") for row in ops.call("validate", {}, root).rows)
+
+
+def test_a_journal_in_a_subfolder_is_created(root):
+    declare(root, "spike", ["findings.md", "notes/journal.md"], "notes/journal.md")
+    spike = ops.call("new", {"type": "spike", "title": "One"}, root).id
+    ops.call("log", {"ref": spike, "message": "a line"}, root)
+    assert "a line" in Project(root).entity(spike).read_artifact("notes/journal.md")
 
 
 def test_convert_does_not_copy_what_a_link_out_leads_to(linked):

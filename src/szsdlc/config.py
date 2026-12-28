@@ -611,7 +611,7 @@ def _stays_inside(name: str) -> bool:
     a project is opened on other machines than the one it was written on.
     """
     path = PureWindowsPath(name)
-    return bool(path.parts) and not path.anchor and ".." not in path.parts
+    return bool(path.parts) and not path.anchor and ".." not in path.parts and "\0" not in name
 
 
 def _check_entity_types(data: dict[str, Any]) -> None:

@@ -220,7 +220,7 @@ REFUSED = [
        ["entity_types.spike.artifacts", repr(name), "inside the entity"])
       for form, name in (("parent", "../../../outside.md"), ("inner-parent", "notes/../../outside.md"),
                          ("absolute", "/outside.md"), ("backslash", "..\\outside.md"), ("drive", "C:outside.md"),
-                         ("itself", "."))),
+                         ("itself", "."), ("nul", "no\0tes.md"))),
     ("journal-outside", types(spike={"journal_artifact": "../outside.md"}), ["entity_types.spike.journal_artifact"]),
     ("progress-outside", types(work_item={"progress_artifact": "/outside.md"}),
      ["entity_types.work_item.progress_artifact"]),
