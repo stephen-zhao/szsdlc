@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
@@ -366,8 +367,6 @@ class Entity:
         two layouts and catastrophic for the third, where that path is the file
         every other entry of the type lives in.
         """
-        import shutil
-
         if self.layout == "section":
             text = sections.read(self.path)
             sections.write(self.path,
@@ -579,7 +578,12 @@ def create_entity(config: Config, ids: IdSpace, entity_type: EntityType, *,
         document.set(name, value)
 
     entity = Entity(entity_id, entity_type, config, path, document, home, layout)
-    entity.save()
+    try:
+        entity.save()
+    except BaseException:
+        if layout == "directory":  # made above, and holds nothing yet
+            shutil.rmtree(home, ignore_errors=True)
+        raise
     return entity
 
 
@@ -613,8 +617,6 @@ def relayout(config: Config, ids: IdSpace, entity: Entity, layout: str) -> Entit
 
     carried = entity.artifact_files() if entity.home is not None else []
     if carried and home is not None:
-        import shutil
-
         for artifact in carried:
             shutil.copy2(artifact, home / artifact.name)
 

@@ -58,7 +58,10 @@ axis: `convert` changes what an entry *is*, `layout` changes what it
 something has to live beside it; asking to `log` against one gives it that
 directory rather than refusing. The new layout is written before the old one is
 removed, so an interruption leaves the id claimed twice — which `validate`
-reports, with both paths — rather than not at all.
+reports, with both paths — rather than not at all. `convert` works the same
+way: the old entity goes only once its tombstone is saved. A convert that fails
+before that changes nothing, and one interrupted after it leaves both entities,
+which `validate` reports with what to delete.
 
 Three properties fall out of that, and they are the ones worth knowing:
 

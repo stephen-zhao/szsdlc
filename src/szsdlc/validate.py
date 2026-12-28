@@ -48,12 +48,13 @@ def _settled_status(entity_type: EntityType) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def unparseable_files(store: EntityStore) -> list[Finding]:
+def unparseable_files(store: EntityStore, graph: Graph) -> list[Finding]:
+    leftover = {finding.ref for finding in converted_but_present(store, graph)}
     return [
         Finding(kind="unparseable", ref=broken.ref,
                 message=f"{broken.path.name} could not be read: {broken.error}",
                 fix=f"correct {broken.path}")
-        for broken in store.unparseable
+        for broken in store.unparseable if broken.ref not in leftover
     ]
 
 
@@ -143,6 +144,31 @@ def tombstoned_references(graph: Graph) -> list[Finding]:
                      f"{edge.target.redirected_from}"))
         for edge in graph.redirected()
     ]
+
+
+def converted_but_present(store: EntityStore, graph: Graph) -> list[Finding]:
+    """An entity whose id a tombstone redirects: `convert` stopped before deleting it.
+
+    Its references already reach the new entity, so this one is a leftover, or
+    what is left of its directory. Without the new entity it may be the only
+    copy, so then the tombstone is what has to go.
+    """
+    tombstones = graph.ids.tombstones
+    broken = {entry.ref: entry for entry in store.unparseable}
+    left = [(entity.id.text, entity.home or entity.path, entity.layout == "section") for entity in store]
+    left += [(ref, entry.path.parent, False) for ref, entry in broken.items() if not entry.path.exists()]
+    findings = []
+    for ref, where, shares_file in left:
+        if ref not in tombstones or (new := tombstones.resolve(ref)) in broken:
+            continue  # an unreadable new entity is reported as that, and comes first
+        if store.by_text(new):
+            message = f"was converted to {new} but still exists in {where}"
+            fix = f"delete its section from {where}" if shares_file else f"delete {where}"
+        else:
+            message = f"is recorded as converted to {new}, which does not exist"
+            fix = f"delete the line for {ref} from {tombstones.path}"
+        findings.append(Finding(kind="tombstoned-exists", ref=ref, message=message, fix=fix))
+    return findings
 
 
 # ---------------------------------------------------------------------------
@@ -522,12 +548,13 @@ def run(config: Config, store: EntityStore, graph: Graph,
     roadmaps = roadmaps if roadmaps is not None else load_roadmaps(config)
 
     findings: list[Finding] = []
-    findings += unparseable_files(store)
+    findings += unparseable_files(store, graph)
     findings += duplicate_ids(config, store)
     findings += frontmatter_violations(config, store)
     findings += unknown_statuses(store)
     findings += graph.structural_findings()
     findings += tombstoned_references(graph)
+    findings += converted_but_present(store, graph)
     findings += gate_disagreements(store)
     findings += progress_disagreements(store)
     findings += scheduling_findings(config, store, roadmaps)
