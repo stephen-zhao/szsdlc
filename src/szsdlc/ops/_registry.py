@@ -8,6 +8,7 @@ would be generated from it.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -51,14 +52,40 @@ OPERATIONS: dict[str, Operation] = {}
 def operation(name: str, *, params: type, result: type,
               kind: Literal["query", "mutation"],
               interfaces: frozenset[str] = INTERFACES, loads: bool = True):
-    """Register the decorated function as the operation `name`."""
+    """Register the decorated function as the operation `name`.
+
+    A mutation is wrapped to run alone on its project: see `_exclusive`.
+    """
     def register(run: Callable[[Any, Any], Any]) -> Callable[[Any, Any], Any]:
+        if kind == "mutation":
+            run = _exclusive(run, loads)
         if name in OPERATIONS:  # pragma: no cover - a programming error
             raise RuntimeError(f"operation {name!r} registered twice")
         OPERATIONS[name] = Operation(name, run, params, result, kind,
                                      frozenset(interfaces), loads)
         return run
     return register
+
+
+def _exclusive(run: Callable[[Any, Any], Any], loads: bool) -> Callable[[Any, Any], Any]:
+    """`run`, holding the project sdlc store's lock from load to save (WI-0085).
+
+    Here rather than in an interface, so that every caller has it: the CLI
+    calls the function, anything else `call`. The project is loaded again
+    once the lock is held, because the one passed in was loaded before it
+    and may predate a write that landed while this waited.
+    """
+    @functools.wraps(run)
+    def alone(params: Any, project: Any) -> Any:
+        from .. import backend as backend_module
+
+        if not loads:  # `project` is the path to start from
+            with backend_module.store_lock(project):
+                return run(params, project)
+        root = str(project.config.root)
+        with backend_module.store_lock(root):
+            return run(params, Project(root))
+    return alone
 
 
 def build_params(op: Operation, given: Mapping[str, Any] | Any) -> Any:

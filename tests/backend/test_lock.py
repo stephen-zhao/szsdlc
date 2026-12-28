@@ -11,6 +11,8 @@ import subprocess
 import sys
 import textwrap
 
+from .conftest import run, write_settings
+
 CHILD = textwrap.dedent('''
     import errno, os, sys, time, types
     try:
@@ -56,3 +58,75 @@ def test_two_processes_never_hold_the_lock_at_once_without_fcntl(tmp_path, monke
         spans.append(times)
     assert spans[1]["trying"] < spans[0]["out"], "the second tried only after the first let go"
     assert spans[1]["in"] >= spans[0]["out"], f"both held the lock at once: {spans}"
+
+
+def lock_attempts(monkeypatch, thread):
+    """An event set when `thread` is about to wait for a lock file."""
+    import threading
+
+    from szsdlc import backend
+
+    trying, real = threading.Event(), backend._lock_file
+
+    def lock_file(handle):
+        if threading.current_thread() is thread:
+            trying.set()
+        return real(handle)
+
+    monkeypatch.setattr(backend, "_lock_file", lock_file)
+    return trying
+
+
+def test_a_thread_that_holds_the_lock_takes_it_again(tmp_path, isolated_settings, monkeypatch):
+    """A mutation syncs inside itself (WI-0085). The inner exit must not let go."""
+    import threading
+
+    from szsdlc.backend import _locked
+
+    entered = threading.Event()
+
+    def other():
+        with _locked(tmp_path):
+            entered.set()
+
+    waiting = threading.Thread(target=other, daemon=True)
+    with _locked(tmp_path):
+        with _locked(tmp_path):
+            pass
+        trying = lock_attempts(monkeypatch, waiting)
+        waiting.start()
+        assert trying.wait(10), "the other thread never tried for the lock"
+        assert not entered.wait(0.3), "another thread got in while the lock was held"
+    assert entered.wait(10)
+    waiting.join(10)
+
+
+def test_the_store_lock_is_the_one_a_sync_takes(configured, workdir, monkeypatch):
+    """From the asset root and from inside the store alike, before and after it exists."""
+    from szsdlc import backend
+
+    taken = []
+    real = backend._locked
+    monkeypatch.setattr(backend, "_locked", lambda path: (taken.append(path), real(path))[1])
+    with backend.store_lock(workdir):  # nothing cloned yet
+        pass
+    assert taken == [configured.project_sdlc_store_dir]
+    run("init")
+    for start in (workdir, configured.project_sdlc_root):
+        for take in (lambda at: backend.store_lock(at),
+                     lambda at: backend.sync_at(at, "a hook")):
+            taken.clear()
+            take(start)
+            assert taken == [configured.project_sdlc_store_dir]
+
+
+def test_settings_that_name_no_backend_lock_nothing_and_still_refuse(user, workdir):
+    import pytest
+
+    from szsdlc import backend, ops
+
+    write_settings(user, {"SZSDLC_BACKEND": "nonsense"})
+    with backend.store_lock(workdir):
+        pass
+    with pytest.raises(ops.ConfigError):
+        ops.call("capture", {"text": "x"}, str(workdir))
