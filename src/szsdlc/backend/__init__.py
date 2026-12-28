@@ -78,6 +78,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import warnings
 from collections.abc import Callable, Iterator
@@ -935,22 +936,37 @@ def project_sdlc_stores() -> list[ProjectSdlcStore]:
     return listed
 
 
+#: The lock files this thread holds: see `_locked`.
+_held = threading.local()
+
+
 @contextlib.contextmanager
 def _locked(path: Path) -> Iterator[None]:
     """One writer at a time per path: a hook and a command can overlap.
 
     Locked on the project sdlc store dir, so two projects sharing one clone
     never sync at once.
+
+    Reentrant within a thread (WI-0085): a mutation holds its store's lock
+    throughout, and the syncs inside it take the same one. Locking the file
+    again through a second handle would wait for the first forever.
     """
     lock_dir = home() / "locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
     # Resolved, so two paths naming one clone through a symlink share a lock.
     name = hashlib.sha256(str(Path(path).resolve()).encode("utf-8")).hexdigest()[:16]
-    with open(lock_dir / f"{name}.lock", "w") as handle:
+    lock_path = lock_dir / f"{name}.lock"
+    held: set[Path] = _held.__dict__.setdefault("paths", set())
+    if lock_path in held:
+        yield
+        return
+    with open(lock_path, "w") as handle:
         unlock = _lock_file(handle)
+        held.add(lock_path)
         try:
             yield
         finally:
+            held.discard(lock_path)
             unlock()
 
 
@@ -989,13 +1005,22 @@ def _lock_file(handle) -> Callable[[], None]:
     return lambda: at_start(msvcrt.LK_UNLCK)
 
 
-def assignment_lock(project_root: Path | str) -> contextlib.AbstractContextManager[None]:
-    """One assignment decision at a time per project, across processes.
+def store_lock(start: Path | str | None = None) -> contextlib.AbstractContextManager[None]:
+    """The lock on the project sdlc store serving `start`: the one its syncs take.
 
-    Keyed apart from the store dir's own lock, which the syncs inside an
-    assignment take, so holding this never deadlocks against them.
+    Held across a whole load, modify and save, so neither another command's
+    save nor a hook's pull can land in between (WI-0085). A store that does
+    not exist yet is locked by where it will be. Settings that name no
+    backend lock nothing: whatever loads the project next refuses with the
+    reason.
     """
-    return _locked(Path(project_root) / ".szsdlc-assignee")
+    backend = locate(start)
+    if backend is None:
+        try:
+            backend = resolve(start)
+        except ConfigError:
+            return contextlib.nullcontext()
+    return _locked(backend.project_sdlc_store_dir)
 
 
 # ---------------------------------------------------------------------------

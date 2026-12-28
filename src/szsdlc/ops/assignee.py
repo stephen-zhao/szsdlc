@@ -294,30 +294,17 @@ def assignee(params: AssigneeParams, project: Project) -> AssigneeResult:
     return _result(entity, project.config.assignee_stale_after_hours)
 
 
-def _decided(project: Project):
-    """Hold the project's assignment lock: look, decide and write as one step.
-
-    Two takers sharing a directory cannot interleave between the check and
-    the save; across clones, the backend's send is what decides (`_take_in`,
-    `_lost_the_race`).
-    """
-    from .. import backend as backend_module
-
-    return backend_module.assignment_lock(project.config.root)
-
-
 @operation("assignee_set", params=AssigneeSetParams, result=AssigneeResult, kind="mutation")
 def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     """Take an item, or beat the heart of one you hold.
 
     Refused while someone else holds it and is still heard from; a stale
     assignment is taken over, and the journal says from whom.
+
+    Two takers sharing a directory cannot interleave: a mutation holds the
+    store's lock throughout. Across clones, the backend's send is what
+    decides (`_take_in`, `_lost_the_race`).
     """
-    with _decided(project):
-        return _set(params, project)
-
-
-def _set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     who = _who(params.who)
     entity = entity_for(project, params.ref, params.expect)
     _assignable(entity)
@@ -365,11 +352,6 @@ def _set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
            kind="mutation")
 def assignee_clear(params: AssigneeClearParams, project: Project) -> AssigneeResult:
     """Let an item go. Someone else's assignment needs `force` and a reason."""
-    with _decided(project):
-        return _clear(params, project)
-
-
-def _clear(params: AssigneeClearParams, project: Project) -> AssigneeResult:
     who = _who(params.who)
     entity = entity_for(project, params.ref, params.expect)
     _assignable(entity)

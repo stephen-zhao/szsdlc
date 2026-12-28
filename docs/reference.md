@@ -804,6 +804,20 @@ structured `fix` is parsed from that text through the CLI's own parser, so the
 two cannot disagree. IDEA-0023 is to reverse this: author fixes as calls and
 render the text from them.
 
+### One writer at a time
+
+A mutation holds the lock on its project sdlc store from load to save, so two
+commands on one project run one after the other and neither overwrites the
+other's write. It is the lock a sync holds, so a hook's pull never lands in
+the middle of a command either. `@operation(kind="mutation")` takes it, which
+covers the CLI, the hooks and in-process callers alike.
+
+- **The `Project` you pass is loaded again** once the lock is held; the one you
+  hold is out of date after the call.
+- **Text from stdin or `$EDITOR` is read first,** so nothing waits on a person.
+- **Not covered:** a file edited without szsdlc, and a write in another clone,
+  which the backend's sync integrates. Queries take no lock.
+
 ### Preconditions
 
 `show` returns `hash`, the sha256 of the entity's own text as stored. Every

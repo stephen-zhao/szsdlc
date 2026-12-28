@@ -30,6 +30,15 @@ class Project:
             self._store = load_all(self.config, self.ids)
         return self._store
 
+    def forget(self) -> None:
+        """Read entities and ids from disk again on their next use.
+
+        For a caller that has just taken the store's lock: what was read
+        before it may predate someone else's write (WI-0085).
+        """
+        self.ids = IdSpace(self.config)
+        self._store = None
+
     def entity(self, ref: str) -> Entity:
         entity_id = self.ids.resolve(ref)
         entity = self.store.get(entity_id)
