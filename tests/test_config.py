@@ -216,6 +216,14 @@ REFUSED = [
     # confusing advice to read about a section one.
     ("section-with-artifacts", types(idea={"layout": "section", "artifacts": ["notes.md"]}),
      ["a `section` layout entity has nowhere to put an artifact"]),
+    *((f"artifact-outside-{form}", types(spike={"artifacts": ["notes.md", name]}),
+       ["entity_types.spike.artifacts", repr(name), "inside the entity"])
+      for form, name in (("parent", "../../../outside.md"), ("inner-parent", "notes/../../outside.md"),
+                         ("absolute", "/outside.md"), ("backslash", "..\\outside.md"), ("drive", "C:outside.md"),
+                         ("itself", "."))),
+    ("journal-outside", types(spike={"journal_artifact": "../outside.md"}), ["entity_types.spike.journal_artifact"]),
+    ("progress-outside", types(work_item={"progress_artifact": "/outside.md"}),
+     ["entity_types.work_item.progress_artifact"]),
     ("file-with-artifacts", types(idea={"layout": "file", "artifacts": ["notes.md"]}),
      ["a `file` layout entity has nowhere to put an artifact"]),
     ("section-file-without-sections", types(idea={"layout": "file", "section_file": "ideas.md"}),

@@ -30,7 +30,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import yaml
@@ -604,6 +604,16 @@ def _check_paths(data: dict[str, Any]) -> None:
                   f"set paths.{name} to a path inside the project")
 
 
+def _stays_inside(name: str) -> bool:
+    """Whether joining `name` to a directory stays in it, on any platform.
+
+    Read as a Windows path, which splits at both separators and knows drives:
+    a project is opened on other machines than the one it was written on.
+    """
+    path = PureWindowsPath(name)
+    return bool(path.parts) and not path.anchor and ".." not in path.parts
+
+
 def _check_entity_types(data: dict[str, Any]) -> None:
     types = data["entity_types"]
 
@@ -632,6 +642,10 @@ def _check_entity_types(data: dict[str, Any]) -> None:
         holds = LAYOUTS if layout == "dynamic" else (layout,)
 
         artifacts = set(spec.get("artifacts") or ())
+        for artifact in sorted(artifacts):
+            if not _stays_inside(artifact):
+                _fail(f"{base}.artifacts", f"{artifact!r} is not inside the entity's own directory.",
+                      "use a plain file name, such as journal.md")
         if artifacts and "directory" not in holds:
             _fail(f"{base}.artifacts",
                   f"a `{layout}` layout entity has nowhere to put an artifact.",

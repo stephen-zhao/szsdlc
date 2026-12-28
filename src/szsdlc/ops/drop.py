@@ -61,6 +61,7 @@ def drop(params: DropParams, project: Project) -> DropResult:
     # Through the same checked move as `set`: the workflow's edges and the
     # target's gates apply, and so do the effects of reaching a terminal state.
     workflow_module.check(entity, status)
+    _journal.journal_path(entity)  # refused now, or not at all
     artifact = entity.type.journal_artifact
     if artifact and entity.home is None and entity.type.is_dynamic_layout:
         # As `log` does: a reason worth keeping earns the entity its directory.
@@ -76,7 +77,6 @@ def drop(params: DropParams, project: Project) -> DropResult:
     entity.save()
     # After the save, so a failure above leaves no reason for a drop that
     # never happened.
-    if artifact and entity.artifact_path(artifact) is not None:
-        _journal.append_journal(entity, artifact, _journal.dropped_line(before, status, reason))
+    _journal.append_journal(entity, _journal.dropped_line(before, status, reason))
     _views.redraw(project)
     return DropResult(entity.id.text, before, status, reason, tuple(notes))

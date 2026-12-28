@@ -206,17 +206,6 @@ def _unset_all(entity: Entity) -> None:
             entity.unset_field(field)
 
 
-def _journal_line(entity: Entity, message: str) -> None:
-    """History in the journal when the type keeps one where it already can.
-
-    Never relays an entity out to make room, as a forced move does not:
-    that would be a side effect nobody asked for.
-    """
-    artifact = entity.type.journal_artifact
-    if artifact and entity.artifact_path(artifact) is not None:
-        _journal.append_journal(entity, artifact, message)
-
-
 def clear_on_terminal(entity: Entity) -> list[str]:
     """A finished item is held by nobody; called by every status change."""
     was = holder(entity)
@@ -334,7 +323,7 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     if current != who:
         _unset_all(entity)  # a takeover keeps nothing of the previous holder's
         _write(entity, {HOLDER: who, SINCE: now.date()})
-        _journal_line(entity, f"assigned to {who}" + (
+        _journal.append_journal(entity, f"assigned to {who}" + (
             f", taking over from {current} (no heartbeat for over {hours}h)"
             if took_over else ""))
     _write(entity, {SEEN: _stamp(now),
@@ -385,7 +374,7 @@ def assignee_clear(params: AssigneeClearParams, project: Project) -> AssigneeRes
 
     _unset_all(entity)
     line = f"unassigned (was {current})"
-    _journal_line(entity, f"{line}, by {who}: {reason}" if current != who else line)
+    _journal.append_journal(entity, f"{line}, by {who}: {reason}" if current != who else line)
     entity.save()
     _views.redraw(project)
 

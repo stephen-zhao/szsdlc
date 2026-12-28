@@ -241,10 +241,17 @@ class Entity:
         return bool(self.status) and self.type.workflow.is_terminal(self.status or "")
 
     def artifact_path(self, name: str) -> Path | None:
-        """Where an artifact would live. None when the layout has no room for one."""
+        """Where an artifact would live, or None when there is nowhere for it.
+
+        That is a layout with no room for one, or a name that leads out of the
+        entity's directory. The config refuses such names, but a symlink can
+        still do it, in a project someone else wrote (WI-0109).
+        """
         if self.home is None:
             return None
-        return self.home / name
+        path = self.home / name
+        # Resolved to compare only: callers show and join the path as written.
+        return path if path.resolve().is_relative_to(self.home.resolve()) else None
 
     def has_artifact(self, name: str) -> bool:
         """Present *and* non-empty. An empty design.md has not been written."""
@@ -258,11 +265,15 @@ class Entity:
         return path.read_bytes().decode("utf-8", errors="replace")
 
     def artifact_files(self) -> list[Path]:
-        """Every file in the entity's directory except its own entity.md."""
+        """Every file in the entity's directory except its own entity.md.
+
+        Not a link out of it: `convert` would copy what it leads to into the project.
+        """
         if self.home is None or not self.home.is_dir():
             return []
         return sorted(p for p in self.home.iterdir()
-                      if p.is_file() and p.name != self.config.entity_filename)
+                      if p.is_file() and p.name != self.config.entity_filename
+                      and self.artifact_path(p.name) is not None)
 
     @property
     def progress(self) -> Progress | None:

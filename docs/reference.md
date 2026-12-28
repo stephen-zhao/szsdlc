@@ -42,6 +42,11 @@ which it got:
 | `directory` | `<dir>/<ID>-<slug>/entity.md`, plus artifacts | Anything with a design, a plan or a journal |
 | `dynamic` | any of the three, per entry, and it may be laid out again later | Types whose fidelity is not known at capture time. `idea` ships on this |
 
+An artifact is named by its path inside the entity's directory, usually a plain
+file name such as `journal.md`. A name that leads out of it (`../notes.md`, an
+absolute path) is refused in the config. A link that leads out is neither read
+nor written, and `validate` reports it.
+
 A section is *a whole entity document* — the same frontmatter and body the
 other two layouts store — with a heading above it carrying the name its
 filename would have carried. A heading delimits an entry only if it parses as

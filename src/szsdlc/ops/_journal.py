@@ -5,13 +5,38 @@ from __future__ import annotations
 import datetime as dt
 import re
 
+from pathlib import Path
+
+from ..errors import Refused
 from ..model import Entity
 
 
-def append_journal(entity: Entity, artifact: str, message: str) -> None:
-    """Append dated lines to the journal: the one writer `log` and `set --force` share."""
+def journal_path(entity: Entity) -> Path | None:
+    """Where this entity's journal is, or None when it keeps none.
+
+    Raises:
+        Refused: the journal is a link out of the entity's directory. Ask
+            before changing anything, so that a refusal changes nothing.
+    """
+    artifact = entity.type.journal_artifact
+    if not artifact or entity.home is None:
+        return None
     path = entity.artifact_path(artifact)
-    assert path is not None
+    if path is None:
+        raise Refused(f"{entity.id.text}: {artifact} is a link out of {entity.home}, so szsdlc will not write to it.",
+                      fix=f"replace {entity.home / artifact} with a file")
+    return path
+
+
+def append_journal(entity: Entity, message: str) -> None:
+    """Append dated lines to the journal, if the entity keeps one: the one writer of it.
+
+    It never lays an entity out again to make room. `log` and `drop` do that
+    first; for the others it would be a side effect nobody asked for.
+    """
+    path = journal_path(entity)
+    if path is None:
+        return
     stamp = dt.date.today().isoformat()
     body = "".join(f"- {stamp} {line}\n" for line in message.splitlines() if line.strip())
 

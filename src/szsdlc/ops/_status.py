@@ -103,9 +103,7 @@ def record_forced_move(entity: Entity, transition: Any, reason: str) -> None:
     move = f"{transition.before} → {transition.after}: {reason}"
     if "forced_reason" in entity.type.fields:
         entity.set_field("forced_reason", f"{stamp} {move}")
-    artifact = entity.type.journal_artifact
-    if artifact and entity.artifact_path(artifact) is not None:
-        _journal.append_journal(entity, artifact, f"forced {move}")
+    _journal.append_journal(entity, f"forced {move}")
 
 
 def reopen_notes(session: Project, entity: Entity) -> list[str]:
