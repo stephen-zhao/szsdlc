@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from szsdlc import ops, validate
+from szsdlc.graph import Graph
 from szsdlc.ids import IdSpace, Tombstones
-from szsdlc.model import Entity
+from szsdlc.model import Entity, load_all
+from szsdlc.ops._project import Project
 
 from .conftest import entities
 
@@ -105,28 +108,63 @@ def test_a_convert_that_fails_changes_nothing(run, project, monkeypatch, step, t
     run("new", "epic", "--title", "E")
     run("capture", "a neighbour")
     (project.root / "spikes").mkdir(exist_ok=True)
-    before = contents(project)
+    before, loaded = contents(project), Project(str(project.root))
     with monkeypatch.context() as patch:
         patch.setattr(*step, full_disk)
-        code, _, _ = run("convert", "EPIC-0001", target)
-    assert code != 0 and contents(project) == before
+        with pytest.raises(OSError, match="No space left"):
+            ops.call("convert", {"ref": "EPIC-0001", "type": target}, loaded)
+    assert contents(project) == before
+    assert loaded.ids.resolve("EPIC-0001").text == "EPIC-0001"  # nor in the project the caller holds
     _, output, _ = run("new", "epic", "--title", "Another")
     assert output.startswith("EPIC-0002")
 
 
-@pytest.mark.parametrize("ref", ["EPIC-0001", "IDEA-0001"])
-def test_a_convert_stopped_before_the_delete_loses_nothing_and_is_reported(run, project, monkeypatch, ref):
+@pytest.fixture
+def interrupted(run, project, monkeypatch):
+    """EPIC-0001 and IDEA-0001, each converted to a spike and stopped before the delete."""
     run("new", "epic", "--title", "E")
     run("capture", "a thought")
     with monkeypatch.context() as patch:
         patch.setattr(Entity, "delete", full_disk)
-        run("convert", ref, "spike")
-    assert entities(project).by_text(ref) and entities(project).by_text("SPK-0001")
+        assert [run("convert", ref, "spike")[0] != 0 for ref in ("EPIC-0001", "IDEA-0001")] == [True, True]
+    return project
 
-    code, output, error = run("validate")
-    [line] = [line for line in (output + error).splitlines() if "still exists" in line]
-    assert code != 0 and ref in line and "SPK-0001" in line
 
-    entities(project).by_text(ref).delete()  # what the finding's fix says to do
-    assert "still exists" not in "".join(map(str, run("validate")))
-    assert IdSpace(project).resolve(ref).text == "SPK-0001"
+def reported(project) -> dict[str, tuple[str, str]]:
+    """What `validate` says about entities that are leftovers, or cannot be read."""
+    ids = IdSpace(project)
+    store = load_all(project, ids)
+    found = [f for f in validate.run(project, store, Graph(project, store, ids))
+             if f.is_error and f.kind in ("tombstoned-exists", "unparseable")]
+    assert len({f.ref for f in found}) == len(found)  # one instruction each
+    return {f.ref: (f.message, f.fix) for f in found}
+
+
+def test_a_convert_stopped_before_the_delete_loses_nothing_and_is_reported(interrupted):
+    store, found = entities(interrupted), reported(interrupted)
+    epic, idea = store.by_text("EPIC-0001"), store.by_text("IDEA-0001")
+    assert "converted to SPK-0001 but still exists" in found["EPIC-0001"][0]
+    assert found["EPIC-0001"][1] == f"delete {epic.home or epic.path}"
+    assert found["IDEA-0001"][1] == f"delete its section from {idea.path}"
+
+    epic.delete()
+    idea.delete()
+    assert reported(interrupted) == {}
+    assert IdSpace(interrupted).resolve("EPIC-0001").text == "SPK-0001"
+
+
+def test_what_is_left_of_a_half_deleted_directory_is_reported_as_a_leftover(run, project, monkeypatch):
+    run("new", "work_item", "--title", "W")
+    run("log", "WI-0001", "a line")
+    home = entities(project).by_text("WI-0001").home
+    with monkeypatch.context() as patch:
+        patch.setattr(Entity, "delete", lambda self: (self.home / "entity.md").unlink())
+        run("convert", "WI-0001", "spike")
+    assert (home / "journal.md").is_file()
+    assert reported(project)["WI-0001"][1] == f"delete {home}"
+
+
+def test_the_only_copy_is_never_suggested_for_deletion(interrupted):
+    entities(interrupted).by_text("SPK-0001").delete()
+    message, fix = reported(interrupted)["EPIC-0001"]
+    assert "SPK-0001, which does not exist" in message and "tombstones.yml" in fix

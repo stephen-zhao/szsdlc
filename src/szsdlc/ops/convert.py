@@ -76,6 +76,7 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
         tombstones.record(entity.id.text, child.id.text)
         tombstones.save()
     except BaseException:
+        project.ids.tombstones.mapping.pop(entity.id.text, None)
         with contextlib.suppress(OSError):
             child.delete()
         raise
