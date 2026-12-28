@@ -45,6 +45,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from typing import Any, ClassVar
 
+from .. import atomic
 from ..errors import ConfigError
 from ..settings import Setting
 from . import (  # noqa: F401  (redact is re-exported here, where it lived)
@@ -125,6 +126,11 @@ def scrub(text: str) -> str:
 #: would otherwise open a console window for every git command. Nothing here
 #: needs one: git is never asked to prompt.
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+#: A pathspec leaving out szsdlc's own writes in progress: another process may
+#: be saving while this one stages, and a killed save leaves its file behind.
+_TEMPORARY = f"glob)**/.*{atomic.SUFFIX}"
+_NOT_TEMPORARY = f":(exclude,{_TEMPORARY}"
 
 
 class GitError(Exception):
@@ -425,7 +431,7 @@ class GitBackend(RetiredNames):
             return False
         self._require_git()
         try:
-            if self._git("status", "--porcelain", check=False).stdout.strip():
+            if self._git("status", "--porcelain", "--", ".", _NOT_TEMPORARY, check=False).stdout.strip():
                 return True
             return self._ahead(self._branch())
         except GitError as exc:
@@ -509,14 +515,14 @@ class GitBackend(RetiredNames):
             if not self._ok("rev-parse", "--verify", "--quiet", upstream):
                 return report  # the remote has no such branch: nothing to refresh to
 
-            dirty = bool(self._git("status", "--porcelain", check=False,
+            dirty = bool(self._git("status", "--porcelain", "--", ".", _NOT_TEMPORARY, check=False,
                                    timeout=LOCAL_TIMEOUT).stdout.strip())
             ahead = self._ahead(branch)
             before = self._git("rev-parse", "--verify", "--quiet", "HEAD", check=False,
                                timeout=LOCAL_TIMEOUT).stdout.strip()
             if dirty or ahead:
                 if dirty:
-                    self._git("add", "--all", timeout=LOCAL_TIMEOUT)
+                    self._stage()
                     self._git("commit", "--quiet", "--no-verify", "-m",
                               "szsdlc: kept by refresh", identity=True, timeout=LOCAL_TIMEOUT)
                 kept = self._git("rev-parse", "--short=8", "HEAD",
@@ -576,7 +582,7 @@ class GitBackend(RetiredNames):
         files behind is worse than one that says so.
         """
         listed = self._git("ls-files", "--others", "--ignored", "--exclude-standard",
-                           "--directory", "--", self.subdir or ".", check=strict)
+                           "--directory", "--", self.subdir or ".", _NOT_TEMPORARY, check=strict)
         ignored = [line for line in listed.stdout.splitlines() if line.strip()]
         if ignored:
             count = len(ignored)
@@ -586,8 +592,18 @@ class GitBackend(RetiredNames):
                               + (f" and {count - 1} more" if count > 1 else "") + ".")
             report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} check-ignore -v -- {shlex.quote(ignored[0])}"
 
+    def _stage(self) -> None:
+        """Stage everything but szsdlc's writes in progress, and untrack any already committed.
+
+        An older szsdlc sharing the clone could have staged or committed one.
+        Left tracked, its removal would be hidden from `add` and stop every rebase.
+        """
+        self._git("rm", "-r", "--force", "--quiet", "--cached", "--ignore-unmatch", "--",
+                  f":({_TEMPORARY}", timeout=LOCAL_TIMEOUT)
+        self._git("add", "--all", "--", ".", _NOT_TEMPORARY, timeout=LOCAL_TIMEOUT)
+
     def _commit(self, reason: str) -> None:
-        self._git("add", "--all", timeout=LOCAL_TIMEOUT)
+        self._stage()
         if self._git("diff", "--cached", "--quiet", check=False,
                      timeout=LOCAL_TIMEOUT).returncode == 0:
             return

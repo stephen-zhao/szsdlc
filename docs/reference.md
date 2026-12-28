@@ -682,6 +682,10 @@ capture` is a warning, because the capture worked. Files in the project that
 the repository's `.gitignore` excludes are not forced in, but a sync names
 them rather than reporting success.
 
+szsdlc saves a file by writing `.<name>.<random>.szsdlc-tmp` beside it and
+renaming that over it. A sync never sends or reports those. One left by a killed
+save is removed when szsdlc next writes the same file, once it is an hour old.
+
 git runs with prompts disabled and a timeout, so credentials must work without
 being typed in, through an SSH agent or a credential helper. Only the `file`,
 `git`, `http`, `https` and `ssh` transports are allowed (`GIT_ALLOW_PROTOCOL`,
@@ -895,6 +899,7 @@ Fixtures the CLI's tests share are in `tests/_cli/conftest.py`.
 | `src/szsdlc/config.py` | Load/validate `.szsdlc/config.yml`, apply defaults |
 | `src/szsdlc/ids.py` | Id pattern, prefix/key registry, per-(type,key) counters, tombstone resolution |
 | `src/szsdlc/text.py` | Every normalization in one place: slugs, tags, edit distance, nearest-match |
+| `src/szsdlc/atomic.py` | The one writer of project files: each is replaced whole, so a reader or a killed save never leaves half of one |
 | `src/szsdlc/frontmatter.py` | Surgical block-level frontmatter editing: change one field, leave every other byte alone |
 | `src/szsdlc/model.py` | Entity parsing for every layout, frontmatter round-trip, progress parsing |
 | `src/szsdlc/sections.py` | The `section` layout's storage: split one shared file into entries, and write one back without disturbing its neighbours |

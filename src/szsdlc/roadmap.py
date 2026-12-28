@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 
+from . import atomic
 from .config import Config, EntityType, RoadmapSpec, Workflow
 from .errors import BadInput, Refused
 from .graph import Finding
@@ -274,7 +275,7 @@ class Roadmap:
     def save(self) -> None:
         self._writable()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_bytes(self.render().encode("utf-8"))
+        atomic.write(self.path, self.render().encode("utf-8"))
 
 
 def _render_bucket(horizon: str, entries: list[str]) -> str:

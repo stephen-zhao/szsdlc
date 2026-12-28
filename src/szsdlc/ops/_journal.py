@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 
+from .. import atomic
 from ..model import Entity
 
 
@@ -18,7 +19,7 @@ def append_journal(entity: Entity, artifact: str, message: str) -> None:
     existing = path.read_bytes().decode("utf-8") if path.is_file() else ""
     if existing and not existing.endswith("\n"):
         existing += "\n"
-    path.write_bytes((existing + body).encode("utf-8"))
+    atomic.write(path, (existing + body).encode("utf-8"))
 
 
 #: `drop`'s journal line. Written and read here only, so the two cannot drift.

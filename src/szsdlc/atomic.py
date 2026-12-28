@@ -1,0 +1,132 @@
+"""Replacing a project file whole: a reader sees the old file or the new one, never part of either.
+
+Writing in place truncates the destination first, so a concurrent read could
+catch it empty or half-written, and a save killed part-way left it so for good
+(WI-0105). Every project file is written here instead. `.gitattributes` is the
+exception: it is the repository's own, and `init` only appends to it.
+
+This says nothing about two writers: the later one still wins.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import os
+import secrets
+import stat
+import time
+from pathlib import Path
+
+from .errors import Refused
+
+#: A temporary file is `.<name>.<random><SUFFIX>`, beside the file it replaces.
+#: Whatever lists or stages a project's files leaves these out.
+SUFFIX = ".szsdlc-tmp"
+
+#: A temporary file this old was left by a write that was killed; a younger one may be in use.
+_ABANDONED_AFTER = 3600.0
+
+#: How long to wait for another process to let go of the destination.
+_BUSY_FOR = 2.0
+
+
+def is_temporary(path: Path) -> bool:
+    """Whether `path` is a write in progress, or what a killed one left."""
+    return path.name.startswith(".") and path.name.endswith(SUFFIX)
+
+
+def write(path: Path, data: bytes, *, mode: int | None = None) -> None:
+    """Replace `path` with `data`, or leave it exactly as it was.
+
+    The file keeps its permissions and, where this process may set them, its
+    owner and group. A symlink stays one: the file it names is replaced.
+
+    Args:
+        path: The file to replace; its directory must exist.
+        data: Its whole new content.
+        mode: Permissions to give the file whatever it had. By default it keeps
+            its own, and a new file gets the usual ones.
+
+    Raises:
+        Refused: another process kept the file open (Windows only).
+        OSError: the file or its directory cannot be written.
+    """
+    target = Path(os.path.realpath(path))
+    try:
+        old = target.stat()
+    except FileNotFoundError:
+        old = None
+    # Replacing needs no permission on the file itself, so without this a
+    # file someone made read-only would be overwritten.
+    if old is not None and not os.access(target, os.W_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(target))
+
+    if mode is None and old is not None:
+        mode = stat.S_IMODE(old.st_mode)
+    _remove_abandoned(target)
+    temporary = target.with_name(f".{target.name}.{secrets.token_hex(8)}{SUFFIX}")
+    # Never more open than the file will be, even while it is being written.
+    handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+                     0o666 if mode is None else mode & 0o600)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        if old is not None:
+            _keep_owner(temporary, old)
+        if mode is not None:
+            os.chmod(temporary, mode)
+        _replace(temporary, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def _keep_owner(temporary: Path, old: os.stat_result) -> None:
+    """Give the new file the old one's owner and group, as far as this process may."""
+    new = temporary.stat()
+    if (new.st_uid, new.st_gid) == (old.st_uid, old.st_gid) or not hasattr(os, "chown"):
+        return
+    try:
+        os.chown(temporary, old.st_uid, old.st_gid)
+    except OSError:  # only root may give a file away; a group one belongs to is allowed
+        with contextlib.suppress(OSError):
+            os.chown(temporary, -1, old.st_gid)
+
+
+def _replace(temporary: Path, target: Path) -> None:
+    """`os.replace`, waiting for a while on Windows, which refuses it while the target is open."""
+    deadline = time.monotonic() + _BUSY_FOR
+    while True:
+        try:
+            os.replace(temporary, target)
+            return
+        except PermissionError as error:
+            if not _waits_for_readers():
+                raise  # not about who has it open: waiting changes nothing
+            if time.monotonic() >= deadline:
+                raise Refused(
+                    f"{target} could not be replaced ({error.strerror}), probably because another "
+                    "program has it open. It is unchanged.",
+                    fix="close the program that has it open, then run the command again",
+                ) from None
+        time.sleep(0.05)
+
+
+def _waits_for_readers() -> bool:
+    """Whether this platform refuses to replace a file that someone has open."""
+    return os.name == "nt"
+
+
+def _remove_abandoned(target: Path) -> None:
+    """Remove what killed writes of `target` left beside it."""
+    prefix = f".{target.name}."
+    with contextlib.suppress(OSError), os.scandir(target.parent) as entries:
+        for entry in entries:
+            if entry.name.startswith(prefix) and entry.name.endswith(SUFFIX):
+                with contextlib.suppress(OSError):
+                    if time.time() - entry.stat().st_mtime > _ABANDONED_AFTER:
+                        os.unlink(entry.path)
