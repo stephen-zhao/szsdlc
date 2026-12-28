@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-
 from pathlib import Path
 
+from .. import atomic
 from ..errors import Refused
 from ..model import Entity
 
@@ -44,7 +44,7 @@ def append_journal(entity: Entity, message: str) -> None:
     if existing and not existing.endswith("\n"):
         existing += "\n"
     path.parent.mkdir(parents=True, exist_ok=True)  # the journal may be named in a subfolder
-    path.write_bytes((existing + body).encode("utf-8"))
+    atomic.write(path, (existing + body).encode("utf-8"))
 
 
 #: `drop`'s journal line. Written and read here only, so the two cannot drift.

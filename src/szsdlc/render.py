@@ -29,6 +29,7 @@ import jinja2
 import yaml
 from jsonschema import Draft202012Validator
 
+from . import atomic
 from .config import Config
 from .context import captured_on, first_unchecked
 from .errors import BadInput
@@ -83,7 +84,7 @@ class Rendered:
 
     def write(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_bytes(self.content.encode("utf-8"))
+        atomic.write(self.path, self.content.encode("utf-8"))
 
 
 def normalize_newlines(text: str) -> str:

@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Iterable
 
 import yaml
 
+from . import atomic
 from .errors import BadInput, InternalError, UnknownReference
 from .text import nearest, slugify
 
@@ -149,7 +150,7 @@ class Tombstones:
             "# Ids that moved. Written only by `szsdlc convert`.\n"
             "# Old references keep resolving, and a retired id is never reissued.\n"
         )
-        self.path.write_text(header + body, encoding="utf-8")
+        atomic.write(self.path, (header + body).encode("utf-8"))
 
 
 class IdSpace:
