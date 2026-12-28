@@ -6,6 +6,9 @@ import io
 import json
 import pytest
 import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
 
 from szsdlc import backend, hooks
 from szsdlc.errors import ConfigError
@@ -756,3 +759,81 @@ def test_an_ignored_files_check_that_git_cannot_run_is_reported(tmp_path):
     (store / ".git").mkdir(parents=True)  # looks like a repository; git cannot read it
     report = GitBackend.restore(store, {"url": str(tmp_path / "remote.git")}).unsyncable_report()
     assert report is not None and "could not check for ignored files" in report.problem
+
+
+@pytest.fixture
+def without_git(tmp_path, monkeypatch):
+    """Hide git: call it to leave PATH holding nothing."""
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    return lambda: monkeypatch.setenv("PATH", str(empty))
+
+
+def test_without_git_an_existing_clone_is_not_called_foreign(configured, bare, workdir, without_git, capsys):
+    """It used to read as "a repository with no origin", whose fix was to remove the clone and its unsent work."""
+    assert run("init") == 0
+    without_git()
+    capsys.readouterr()
+    assert run("list") == 5
+    err = capsys.readouterr().err
+    assert "kept in a git repository" in err and "git is not installed" in err and "Fix: install" in err
+    assert "remove" not in err and "no origin" not in err
+    for report in (configured.sync("later"), configured.refresh()):
+        assert "git is not installed" in report.problem and report.fix.lower().startswith("install git")
+    assert (configured.project_sdlc_store_dir / ".szsdlc" / "config.yml").is_file()
+
+
+def test_without_git_a_first_clone_says_so_and_leaves_nothing(configured, bare, workdir, without_git, capsys):
+    without_git()
+    assert run("list") == 5
+    err = capsys.readouterr().err
+    assert "git is not installed" in err and "credentials" not in err
+    assert not configured.project_sdlc_store_dir.exists()
+
+
+@pytest.mark.parametrize("platform, says", [
+    ("win32", "winget install --id Git.Git -e"), ("darwin", "xcode-select --install"),
+    ("linux", "install git (")])
+def test_the_missing_git_fix_names_what_to_install(configured, workdir, without_git, monkeypatch, capsys,
+                                                   platform, says):
+    without_git()
+    monkeypatch.setattr("szsdlc.backend.git.sys", SimpleNamespace(platform=platform))
+    assert run("list") == 5
+    assert says in capsys.readouterr().err
+
+
+def test_without_git_asking_for_unsent_changes_says_so_too(configured, bare, workdir, without_git):
+    """A refresh asks this first, so the guidance has to come from here as well."""
+    assert run("init") == 0
+    without_git()
+    with pytest.raises(ConfigError, match="git is not installed"):
+        configured.has_unsent_changes()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs a fake git through its execute bit")
+@pytest.mark.parametrize("fake", ["not a program", "#!/bin/sh\necho broken >&2\nexit 126\n"])
+def test_a_git_that_cannot_run_is_not_read_as_a_foreign_clone(configured, bare, workdir, tmp_path, monkeypatch,
+                                                              capsys, fake):
+    """git is found but fails: its silence is not "no origin", and removing the clone is not the fix."""
+    assert run("init") == 0
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "git").write_text(fake)
+    (tmp_path / "bin" / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    capsys.readouterr()
+    assert run("list") == 5
+    err = capsys.readouterr().err
+    assert "git could not read the clone" in err and "no origin" not in err and "remove" not in err
+
+
+def test_git_never_opens_a_console_window_on_windows(configured, bare, workdir, monkeypatch):
+    """A desktop app has no console, so each git command would open one of its own."""
+    flags, real = [], subprocess.run
+
+    def spy(command, *, creationflags=None, **kwargs):
+        flags.append(creationflags)
+        return real(command, **kwargs)  # the flag itself is only accepted on Windows
+    monkeypatch.setattr("szsdlc.backend.git.NO_WINDOW", 0x08000000)
+    monkeypatch.setattr("szsdlc.backend.git.subprocess.run", spy)
+    assert run("init") == 0  # clones, commits and pushes
+    assert flags and set(flags) == {0x08000000}

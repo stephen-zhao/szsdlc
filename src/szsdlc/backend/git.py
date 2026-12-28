@@ -39,6 +39,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -118,6 +119,12 @@ FALLBACK_IDENTITY = ("szsdlc", "szsdlc@localhost")
 def scrub(text: str) -> str:
     """Free text — git's stderr, say — with credentials in any URL removed."""
     return CONTROL.sub("?", URL_USERINFO.sub(r"\1***@", text))
+
+
+#: On Windows, a program with no console of its own (a desktop app using szsdlc)
+#: would otherwise open a console window for every git command. Nothing here
+#: needs one: git is never asked to prompt.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 class GitError(Exception):
@@ -235,7 +242,7 @@ class GitBackend(RetiredNames):
             # passed after `--`, and transports are allowlisted above.
             result = subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
                 command, capture_output=True, text=True, env=env,
-                timeout=timeout, stdin=subprocess.DEVNULL)
+                timeout=timeout, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
         except FileNotFoundError:
             raise GitError(list(args), None, "git is not installed") from None
         except subprocess.TimeoutExpired:
@@ -247,16 +254,40 @@ class GitBackend(RetiredNames):
         return result
 
     def _config(self, key: str) -> str:
+        """One git setting, "" when it is not set. Never "" because git failed: that raises."""
         cwd = self.project_sdlc_store_dir if (self.project_sdlc_store_dir / ".git").exists() else None
         command = ["git"] + (["-C", str(cwd)] if cwd else []) + ["config", "--get", key]
         try:
             # An argv list with no shell, reading one fixed key.
             result = subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
                 command, capture_output=True, text=True,
-                timeout=LOCAL_TIMEOUT, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired):
-            return ""
+                timeout=LOCAL_TIMEOUT, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise GitError(["config"], None, str(exc)) from None
+        if result.returncode not in (0, 1):  # 1 is "not set"; anything else is git failing
+            raise GitError(["config"], result)
         return result.stdout.strip()
+
+    def _require_git(self) -> None:
+        """Say that git is missing before anything reads its silence as an answer.
+
+        Without this an existing clone looks like a repository with no origin,
+        and the refusal suggests removing it, unsent work and all.
+        """
+        if shutil.which("git") is None:
+            get = {"win32": "Git for Windows (winget install --id Git.Git -e, or "
+                            "https://git-scm.com/downloads/win)",
+                   "darwin": "git (xcode-select --install)",
+                   }.get(sys.platform, "git (https://git-scm.com/downloads)")
+            raise ConfigError(f"this project is kept in a git repository ({redact(self.url)}), and git is not "
+                              "installed or not on PATH.",
+                              fix=f"install {get}, then try again from a new terminal, or restart the app")
+
+    def _unreadable(self, exc: GitError) -> ConfigError:
+        """The refusal when git is there but cannot read the clone: never a guess at what it holds."""
+        local = self.project_sdlc_store_dir
+        return ConfigError(f"git could not read the clone {local} ({self._redacted(exc)}).",
+                           fix=f"git -C {shlex.quote(str(local))} status")
 
     def _ok(self, *args: str) -> bool:
         return self._git(*args, check=False).returncode == 0
@@ -289,6 +320,7 @@ class GitBackend(RetiredNames):
                               fix="point SZSDLC_BACKEND_GIT_CLONE_PATH at an empty or new "
                                   "directory")
 
+        self._require_git()
         local.parent.mkdir(parents=True, exist_ok=True)
         try:
             self._git("clone", "--quiet", "--origin", "origin", "--", self.url, str(local),
@@ -331,9 +363,15 @@ class GitBackend(RetiredNames):
         Checked on reuse and again before every sync, because a project sdlc
         store found by path is rebuilt from its recorded entry without settings.
         """
+        self._require_git()
         local = self.project_sdlc_store_dir
-        origin = self._config("remote.origin.url")
-        pushurl = self._config("remote.origin.pushurl")
+        try:
+            origin = self._config("remote.origin.url")
+            pushurl = self._config("remote.origin.pushurl")
+            head = self._head_branch()
+            wanted = self.branch or self._remote_default()
+        except GitError as exc:
+            raise self._unreadable(exc) from None
         if pushurl and pushurl != self.url:
             raise ConfigError(
                 f"{local} pushes to {redact(pushurl)}, not to {redact(self.url)}.",
@@ -343,8 +381,6 @@ class GitBackend(RetiredNames):
             raise ConfigError(
                 f"{local} is {held}, not a clone of {redact(self.url)}.",
                 fix="point SZSDLC_BACKEND_GIT_CLONE_PATH elsewhere, or remove that clone")
-        head = self._head_branch()
-        wanted = self.branch or self._remote_default()
         if wanted and head != wanted:
             raise ConfigError(
                 f"{local} has {head or 'a detached HEAD'} checked out, not {wanted}.",
@@ -387,9 +423,13 @@ class GitBackend(RetiredNames):
     def has_unsent_changes(self) -> bool:
         if not (self.project_sdlc_store_dir / ".git").exists():
             return False
-        if self._git("status", "--porcelain", check=False).stdout.strip():
-            return True
-        return self._ahead(self._branch())
+        self._require_git()
+        try:
+            if self._git("status", "--porcelain", check=False).stdout.strip():
+                return True
+            return self._ahead(self._branch())
+        except GitError as exc:
+            raise self._unreadable(exc) from None
 
     def _ahead(self, branch: str) -> bool:
         if not self._ok("rev-parse", "--verify", "--quiet", "HEAD"):
@@ -408,6 +448,7 @@ class GitBackend(RetiredNames):
             return report
         self._deadline = time.monotonic() + SYNC_BUDGET
         try:
+            self._require_git()
             if not self.branch and not self._remote_default():
                 # Learn the remote's default branch, so the check below can
                 # hold a clone to it rather than to whatever it has checked out.
@@ -452,6 +493,7 @@ class GitBackend(RetiredNames):
             return report
         self._deadline = time.monotonic() + SYNC_BUDGET
         try:
+            self._require_git()
             if not self.branch and not self._remote_default():
                 self._git("remote", "set-head", "origin", "--auto", check=False)
             self._verify_clone()
