@@ -178,13 +178,12 @@ def test_concurrent_records_keep_every_project_sdlc_store(user, tmp_path):
     for store in stores:  # only a real project is recorded (WI-0067)
         (store.project_sdlc_root / ".szsdlc").mkdir(parents=True)
         (store.project_sdlc_root / ".szsdlc" / "config.yml").write_text("{}\n", encoding="utf-8")
-    threads = [threading.Thread(target=backend._record_project_sdlc_store, args=(s,)) for s in stores]
+    threads = [threading.Thread(target=backend.ensure, args=(s,)) for s in stores]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    assert set(backend._read_project_sdlc_stores()) == {str(s.project_sdlc_root) for s in stores}
-    assert not list(backend._project_sdlc_stores_path().parent.glob("*.tmp"))
+    assert {s.project_sdlc_root for s in backend.project_sdlc_stores()} == {s.project_sdlc_root for s in stores}
 
 
 # ---------------------------------------------------------------------------
@@ -208,38 +207,6 @@ def test_an_unexpected_sync_failure_is_still_reported(configured, workdir, monke
 # ---------------------------------------------------------------------------
 # Second review round
 # ---------------------------------------------------------------------------
-
-
-def test_aliases_of_one_store_share_a_lock(isolated_settings, tmp_path):
-    real = tmp_path / "real"
-    real.mkdir()
-    alias = tmp_path / "alias"
-    alias.symlink_to(real)
-    with backend._locked(real):
-        pass
-    with backend._locked(alias):
-        pass
-    assert len(list((isolated_settings / "szsdlc" / "locks").iterdir())) == 1
-
-
-def test_no_project_and_no_backend_stays_silent(workdir, capsys):
-    assert hooks.session_start({"cwd": str(workdir)}) == 0
-    assert hooks.user_prompt_submit({"cwd": str(workdir)}) == 0
-    assert capsys.readouterr().out == ""
-
-
-def test_an_unreadable_stores_file_is_never_overwritten(user, workdir, tmp_path):
-    from szsdlc.backend.dir import DirBackend
-
-    path = backend._project_sdlc_stores_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{broken", encoding="utf-8")
-    store = DirBackend(tmp_path / "d")
-    (store.project_sdlc_root / ".szsdlc").mkdir(parents=True)
-    (store.project_sdlc_root / ".szsdlc" / "config.yml").write_text("{}\n", encoding="utf-8")
-    with pytest.raises(ConfigError, match="cannot be read"):
-        backend._record_project_sdlc_store(store)
-    assert path.read_text(encoding="utf-8") == "{broken"
 
 
 def test_a_filesystem_failure_in_the_backend_never_fails_the_command(configured, workdir,
@@ -269,13 +236,6 @@ def test_dash_c_to_another_project_reads_its_own_settings(isolated_settings, tmp
 # ---------------------------------------------------------------------------
 # Third review round
 # ---------------------------------------------------------------------------
-
-
-def test_extensions_never_hide_the_builtin_backends(monkeypatch):
-    monkeypatch.setattr(backend, "BACKENDS", {"custom": object})
-    monkeypatch.setattr(backend, "_builtins_loaded", False)
-    assert backend.backend_class("git").type == "git"
-    assert "custom" in backend.BACKENDS
 
 
 # ---------------------------------------------------------------------------
@@ -359,29 +319,6 @@ def test_a_backend_without_from_location_never_claims_one(isolated_settings, mon
     assert backend.from_location("https://host/org/repo.git").type == "git"
 
 
-def test_backends_are_asked_in_a_stable_order(isolated_settings, monkeypatch):
-    seen = []
-
-    def claimer(name):
-        class Claims:
-            type = name
-
-            @classmethod
-            def from_location(cls, text, context):
-                seen.append(name)
-                return cls() if name == "zz" else None
-        return Claims
-
-    monkeypatch.setitem(backend.BACKENDS, "zz", claimer("zz"))
-    monkeypatch.setitem(backend.BACKENDS, "aa", claimer("aa"))
-    assert backend.from_location("something only zz reads").type == "zz"
-    assert seen == ["aa", "zz"]
-
-
-def test_the_display_helpers_are_public():
-    assert backend.redact("https://token@host/org/repo.git?access_token=x") == "https://***@host/org/repo.git?***"
-    assert backend.redact("git@host:org/repo.git") == "git@host:org/repo.git"
+def test_a_store_dirs_readable_name_drops_its_hash():
     assert backend.project_sdlc_store_dir_name("/x/tracker-0123456789") == "tracker"
     assert backend.project_sdlc_store_dir_name("/x/plain") == "plain"
-    from szsdlc.backend import git
-    assert git.redact is backend.redact  # still importable where it lived

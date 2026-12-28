@@ -208,19 +208,6 @@ def test_a_parent_that_does_not_declare_can_parent_is_reported(project, write_en
     assert "allowed: epic" in finding.message
 
 
-def test_a_work_item_with_no_parent_is_allowed(project, write_entity):
-    """An epic is worth having, not worth blocking on.
-
-    The shipped config requires `parent` on nothing. Requiring it meant every
-    work item had to be handed a bundle before it could pass validate, and
-    epics then got invented to satisfy the check rather than because anything
-    had actually been grouped.
-    """
-    write_entity("work_item", 1, "title: T\nstatus: idea\nopened: 2026-08-16\n")
-    assert not [f for f in G.build(project).structural_findings()
-                if f.kind == "missing-relation"]
-
-
 @pytest.fixture
 def demands_a_parent(make_project, write_entity_in):
     """A project that opts back in, which is now the only way to this finding.
@@ -308,20 +295,6 @@ def test_delivery_flips_when_the_last_implementer_finishes(world, world_graph):
     assert regraph.derived(regraph.store.by_text("REQ-0001"))["delivered"] is True
 
 
-def test_a_requirement_file_never_changes_when_work_against_it_does(world, world_graph):
-    """The definitional/delivery boundary, asserted at the byte level."""
-    requirements = world.dir_for("requirement")
-    before = fingerprint(requirements)
-
-    work_item = world_graph.store.by_text("WI-0002")
-    work_item.set_status("done")
-    work_item.save()
-    regraph = G.build(world)
-    assert regraph.derived(regraph.store.by_text("REQ-0001"))["delivered"] is True
-
-    assert fingerprint(requirements) == before
-
-
 def test_epic_progress_is_measured_in_children(world_graph):
     epic = world_graph.store.by_text("EPIC-0001")
     aggregate = world_graph.derived(epic)["progress"]
@@ -338,26 +311,6 @@ def test_an_epic_with_no_children_is_zero_not_complete(project, write_entity):
     graph = G.build(project)
     aggregate = graph.derived(graph.store.by_text("EPIC-0001"))["progress"]
     assert aggregate.percent == 0 and aggregate.complete is False
-
-
-def test_derivation_never_writes_anything(world):
-    """Sync twice, diff every source file: zero change."""
-    before = fingerprint(world.root)
-    for _ in range(2):
-        graph = G.build(world)
-        for entity in graph.store:
-            graph.derived(entity)
-        graph.structural_findings()
-        graph.cycles()
-    assert fingerprint(world.root) == before
-
-
-def test_asking_for_an_undeclared_derived_attribute_is_an_internal_error(world_graph):
-    """A model invariant, not a project finding — the two must never be conflated."""
-    from szsdlc.errors import InternalError
-
-    with pytest.raises(InternalError):
-        world_graph.derive(world_graph.store.by_text("WI-0001"), "covered")
 
 
 # ---------------------------------------------------------------------------

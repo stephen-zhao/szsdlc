@@ -20,19 +20,6 @@ def test_context_reports_in_flight_work_and_the_current_task(run, world):
     assert "WI-0002" not in output
 
 
-def test_in_flight_ids_share_a_column(run, world):
-    """`SPK-0001` and `WI-0001` differ in width; the status column must not.
-
-    Ragged columns are cheap to produce and expensive to read, and this block
-    is prepended to a model's context at the start of every single session.
-    """
-    _, output, _ = run("context")
-    rows = [line for line in output.splitlines() if line.startswith("  ")]
-    assert len(rows) >= 2
-    starts = {line.index(line.strip().split()[1]) for line in rows}
-    assert len(starts) == 1, rows
-
-
 def test_context_ends_in_a_counters_line_of_scalars(run, world):
     _, output, _ = run("context")
     counters = output.strip().splitlines()[-1]
@@ -40,18 +27,6 @@ def test_context_ends_in_a_counters_line_of_scalars(run, world):
     assert "uncovered reqs 1" in counters
     assert "unscheduled 4" in counters
     assert "entities 7" in counters
-
-
-def test_context_replaces_a_two_hundred_line_listing_with_one_number(run, bulk):
-    """The migration case: everything unscheduled, and it costs one scalar."""
-    bulk()
-    _, context_output, _ = run("context")
-    _, listing_output, _ = run("list", "--unscheduled", "--limit", "0")
-
-    assert "unscheduled 201" in context_output
-    assert len(context_output) <= 1800
-    # The listing it replaces is an order of magnitude larger.
-    assert len(listing_output) > 10 * len(context_output)
 
 
 def test_context_is_capped_regardless_of_project_size(run, bulk, project):

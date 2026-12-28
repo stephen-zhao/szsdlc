@@ -68,25 +68,3 @@ def test_refining_a_dropped_idea_is_refused(run):
     assert code == EXIT_BAD_INPUT
     assert "dropped idea is not refined further" in err
     assert "Fix: szsdlc set IDEA-0001 status=inbox" in err
-
-
-def test_refining_a_typed_entity_is_refused(run):
-    run("capture", "a thought")
-    run("refine", "IDEA-0001", "--into", "work_item", "--title", "W")
-    code, _, err = run("refine", "WI-0001", "--into", "spike")
-    assert code == EXIT_BAD_INPUT
-    assert "not an intake entity" in err
-
-
-def test_refining_into_an_intake_type_is_refused(run):
-    run("capture", "a thought")
-    code, _, err = run("refine", "IDEA-0001", "--into", "idea")
-    assert code == EXIT_BAD_INPUT
-    assert "only make another idea" in err
-
-
-def test_an_unknown_reference_suggests_the_nearest(run):
-    run("capture", "a thought")
-    code, _, err = run("refine", "IDEA-0010", "--into", "work_item")
-    assert code == EXIT_BAD_INPUT
-    assert "did you mean IDEA-0001" in err

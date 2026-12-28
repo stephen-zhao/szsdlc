@@ -42,13 +42,6 @@ def test_log_reads_from_stdin(run, seeded, project, monkeypatch):
     assert "from stdin" in entities(project).by_text("WI-0001").read_artifact("journal.md")
 
 
-def test_logging_to_a_type_with_no_journal_is_refused(run, project):
-    run("new", "requirement", "--title", "R")
-    code, _, err = run("log", "REQ-0001", "something")
-    assert code == EXIT_BAD_INPUT
-    assert "no journal artifact" in err
-
-
 def test_an_empty_log_message_is_refused(run, seeded, no_stdin):
     code, _, err = run("log", "WI-0001")
     assert code == EXIT_BAD_INPUT

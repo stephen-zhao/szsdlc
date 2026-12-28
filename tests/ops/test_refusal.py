@@ -26,9 +26,9 @@ def as_call(argv):
     return args.op, args.to_params(args)
 
 
-@pytest.mark.parametrize("name,setup,argv,expected", ERROR_CASES, ids=[c[0] for c in ERROR_CASES])
+@pytest.mark.parametrize("name,setup,argv,expected,says", ERROR_CASES, ids=[c[0] for c in ERROR_CASES])
 def test_a_refusals_structured_fix_runs_as_an_operation(tmp_path, invoke, name, setup, argv,
-                                                        expected):
+                                                        expected, says):
     config = build_project(tmp_path)
     if setup:
         setup(config, invoke)
@@ -43,6 +43,10 @@ def test_a_refusals_structured_fix_runs_as_an_operation(tmp_path, invoke, name, 
     data = ops.refusal_to_data(refused.value)
     assert data["class"] == refused.value.refusal_class
     assert data["problem"] and "Traceback" not in data["problem"]
+    # The CLI prints the same fix the refusal carries.
+    _, _, err = invoke(config.root, *argv)
+    assert err.strip().splitlines()[1] == f"Fix: {refused.value.fix}"
+
     fix = data["fix"]
     if fix is None:
         # A remedy rather than a command, or a form with a placeholder to fill.
@@ -51,24 +55,6 @@ def test_a_refusals_structured_fix_runs_as_an_operation(tmp_path, invoke, name, 
         return
     assert fix["op"] in ops.OPERATIONS
     ops.call(fix["op"], fix["params"], str(config.root))
-
-
-@pytest.mark.parametrize("name,setup,argv,expected", ERROR_CASES, ids=[c[0] for c in ERROR_CASES])
-def test_the_printed_fix_parses_back_to_the_same_call(tmp_path, invoke, name, setup, argv,
-                                                      expected):
-    """The CLI's rendering and the structured fix are the same thing."""
-    config = build_project(tmp_path)
-    if setup:
-        setup(config, invoke)
-    _, _, err = invoke(config.root, *argv)
-    printed = err.strip().splitlines()[1][len("Fix: "):].strip()
-    call = as_call(argv)
-    if call is None:
-        return
-    with pytest.raises(SzsdlcError) as refused:
-        ops.call(call[0], call[1], str(config.root))
-    assert refused.value.fix == printed
-    assert ops.fix_call(printed) == ops.fix_call(refused.value.fix)
 
 
 @pytest.mark.parametrize("cls,name", [

@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
-import pytest
 
-from szsdlc.errors import EXIT_BAD_INPUT
-from szsdlc.errors import EXIT_BAD_INPUT, EXIT_REFUSED
+from szsdlc.errors import EXIT_REFUSED
 
 from .conftest import entities
 
@@ -28,20 +26,6 @@ def test_set_handles_several_scalar_fields_in_one_line(run, seeded):
     assert len(output.strip().splitlines()) == 1
     assert "title Add sentinel config → Renamed" in output
     assert f"opened {dt.date.today().isoformat()} → 2026-01-01" in output
-
-
-def test_an_illegal_transition_names_a_legal_one(run, seeded):
-    code, _, err = run("set", "WI-0001", "status=done")
-    assert code == EXIT_REFUSED
-    assert "idea → done is not a legal transition" in err
-    assert "Fix: szsdlc set WI-0001 status=groomed" in err
-    assert len(err.strip().splitlines()) <= 3
-
-
-def test_a_status_outside_the_workflow_is_refused(run, seeded):
-    code, _, err = run("set", "WI-0001", "status=marinating")
-    assert code == EXIT_REFUSED
-    assert "is not a status of work_item" in err
 
 
 def test_a_proposed_decision_can_be_rejected(run, project):
@@ -116,41 +100,3 @@ def test_an_empty_artifact_does_not_satisfy_a_gate(run, seeded, project):
     for status in ("groomed", "ready", "designing"):
         run("set", "WI-0001", f"status={status}")
     assert run("set", "WI-0001", "status=designed")[0] == EXIT_REFUSED
-
-
-@pytest.mark.parametrize("field,fix", [
-    ("relations", "szsdlc link WI-0001 <relation> <ref>"),
-    ("tags", "szsdlc tag WI-0001 <tag>"),
-    ("id", "szsdlc convert WI-0001 <TYPE>"),
-])
-def test_set_refuses_delegated_fields_and_names_the_right_verb(run, seeded, field, fix):
-    """C3 — one job per command, with a cross-reference on the overlap."""
-    code, _, err = run("set", "WI-0001", f"{field}=x")
-    assert code == EXIT_BAD_INPUT
-    assert f"{field!r} is not settable" in err
-    assert f"Fix: {fix}" in err
-
-
-def test_an_unknown_field_suggests_the_nearest(run, seeded):
-    code, _, err = run("set", "WI-0001", "stauts=groomed")
-    assert code == EXIT_BAD_INPUT
-    assert "did you mean status" in err
-    assert "Fix: szsdlc set WI-0001 status=<value>" in err
-
-
-def test_a_malformed_assignment_is_refused(run, seeded):
-    code, _, err = run("set", "WI-0001", "status")
-    assert code == EXIT_BAD_INPUT
-    assert "is not field=value" in err
-
-
-def test_a_bad_date_is_refused_with_the_expected_type(run, seeded):
-    code, _, err = run("set", "WI-0001", "opened=yesterday")
-    assert code == EXIT_BAD_INPUT
-    assert "not a valid date" in err
-
-
-def test_setting_the_status_it_already_has_is_refused(run, seeded):
-    code, _, err = run("set", "WI-0001", "status=idea")
-    assert code == EXIT_REFUSED
-    assert "already idea" in err

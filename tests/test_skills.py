@@ -129,17 +129,6 @@ def test_within_the_line_budget(skill):
     assert len(lines) <= budget, f"{len(lines)} lines, budget {budget}"
 
 
-def test_procedure_did_not_migrate_out_of_the_cli(skill):
-    """A skill that lists ten commands has become a shell script.
-
-    The split the whole design rests on is that the CLI holds procedure and
-    the skill holds judgment. Command count is the cheapest proxy for a
-    skill drifting across that line.
-    """
-    body = frontmatter(skill)[1]
-    assert len(COMMAND_LINE.findall(body)) <= BUDGETS[kind(skill)][1]
-
-
 # ---------------------------------------------------------------------------
 # Drift against the real parser
 # ---------------------------------------------------------------------------

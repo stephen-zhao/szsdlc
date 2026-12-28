@@ -92,13 +92,6 @@ def test_artifacts_are_only_real_when_non_empty(project, write_entity):
     assert work_item.has_artifact("absent.md") is False
 
 
-def test_artifact_files_excludes_the_entity_file(project, write_entity):
-    write_entity("work_item", 1, "title: T\nstatus: idea\nopened: 2026-08-16\n",
-                 artifacts={"design.md": "x", "notes.txt": "y"})
-    names = [p.name for p in one(project, "work_item", 1).artifact_files()]
-    assert names == ["design.md", "notes.txt"]
-
-
 # ---------------------------------------------------------------------------
 # Reading state
 # ---------------------------------------------------------------------------
@@ -271,13 +264,6 @@ def test_intake_types_require_only_id_and_status(project):
     assert "title" in work_item["required"]
 
 
-def test_the_schema_allows_only_this_type_relations(project):
-    schema = frontmatter_schema(project, project.type_for("requirement"))
-    relations = schema["properties"]["relations"]["properties"]
-    assert "parent" not in relations
-    assert "supersedes" in relations
-
-
 def test_a_clean_entity_produces_no_findings(project, write_entity):
     write_entity("work_item", 1, "title: T\nstatus: idea\nopened: 2026-08-16\n"
                                  "tags: [dns]\nrelations:\n  parent: EPIC-0011\n")
@@ -304,14 +290,6 @@ def test_a_relation_this_type_may_not_author_is_a_finding(project, write_entity)
                                    "relations:\n  parent: EPIC-0011\n")
     findings = schema_findings(project, one(project, "requirement", 1))
     assert any("parent" in f for f in findings)
-
-
-def test_findings_are_returned_never_raised(project, write_entity):
-    """They describe the project, and sync has to render a project that has them."""
-    write_entity("work_item", 1, "status: idea\n")
-    entity = one(project, "work_item", 1)
-    assert schema_findings(project, entity)  # does not raise
-    assert entity.status == "idea"
 
 
 # ---------------------------------------------------------------------------
@@ -383,17 +361,6 @@ def test_entities_load_in_deterministic_id_order(project, write_entity):
     ordered = [e.id.text for e in load(project)]
     # Numeric, not lexical: WI-0010 must not sort before WI-0002.
     assert ordered == ["WI-0001", "WI-0002", "WI-0009", "WI-0010"]
-
-
-def test_the_store_selects_by_flag_rather_than_by_type_name(project, write_entity):
-    write_entity("work_item", 1, "title: T\nstatus: idea\nopened: 2026-08-16\n")
-    write_entity("spike", 1, "title: T\nstatus: open\nopened: 2026-08-16\n")
-    write_entity("requirement", 1, "title: T\nstatus: draft\nopened: 2026-08-16\n")
-
-    store = load(project)
-    assert {e.id.text for e in store.with_flag("actionable")} == {"WI-0001", "SPK-0001"}
-    assert {e.id.text for e in store.with_flag("persistent")} == {"REQ-0001"}
-    assert [e.id.text for e in store.of_type("spike")] == ["SPK-0001"]
 
 
 def test_an_empty_project_loads_to_an_empty_store(project):

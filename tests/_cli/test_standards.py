@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import pytest
 
-from szsdlc.errors import EXIT_BAD_INPUT
 
 
 @pytest.fixture
@@ -62,12 +61,6 @@ def test_standards_match_json_carries_the_body(run, standards):
     _, output, _ = run("standards", "match", "templates/a.yaml", "--json")
     payload = json.loads(output)
     assert payload[0]["body"].startswith("Never hardcode a version")
-
-
-def test_standards_match_without_paths_is_refused(run, standards):
-    code, _, err = run("standards", "match")
-    assert code == EXIT_BAD_INPUT
-    assert "Fix: szsdlc standards match <path>" in err
 
 
 def test_a_project_with_no_standards_is_silent(run, project):

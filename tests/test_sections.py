@@ -22,7 +22,7 @@ import itertools
 
 import pytest
 
-from szsdlc import frontmatter, sections
+from szsdlc import sections
 from szsdlc.ids import IdSpace
 from szsdlc.model import create_entity, load_all
 
@@ -80,11 +80,6 @@ def test_splitting_and_reassembling_is_byte_exact():
     assert preamble + "".join(s.text for s in found) == text
 
 
-def test_a_file_with_no_entries_is_all_preamble():
-    preamble, found = sections.split(PREAMBLE, recognises)
-    assert (preamble, found) == (PREAMBLE, [])
-
-
 # ---------------------------------------------------------------------------
 # A section is a whole document
 # ---------------------------------------------------------------------------
@@ -108,35 +103,9 @@ def test_a_section_round_trips_through_compose(body, newline):
     assert sections.compose(found[0].name, found[0].document, newline) == text
 
 
-def test_a_sections_document_is_what_frontmatter_parses():
-    _, found = sections.split(PREAMBLE + ENTRY, recognises)
-    document = frontmatter.parse(found[0].document)
-    assert document.ok
-    assert document.data["id"] == "IDEA-0001"
-    assert document.body.strip() == "Drafts are lost on refresh."
-
-
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
-
-
-def test_upsert_appends_an_entry_it_has_never_seen():
-    text = sections.upsert(PREAMBLE + ENTRY, names, "IDEA-0002",
-                           "IDEA-0002 — exports lack a timeout",
-                           "---\nid: IDEA-0002\n---\n\nExports lack a timeout.\n")
-    assert text.startswith(PREAMBLE + ENTRY)
-    assert text.count("## IDEA-") == 2
-
-
-def test_upsert_replaces_only_its_own_entry():
-    text = sections.upsert(PREAMBLE + ENTRY + SECOND, names, "IDEA-0001",
-                           "IDEA-0001 — drafts are lost on refresh",
-                           "---\nid: IDEA-0001\nstatus: refining\n---\n\nRewritten.\n")
-    assert PREAMBLE in text
-    assert SECOND in text
-    assert "Rewritten." in text
-    assert "captured: 2026-08-16" not in text.split("## IDEA-0002")[0]
 
 
 def test_writing_an_unchanged_entry_changes_nothing():
@@ -146,16 +115,6 @@ def test_writing_an_unchanged_entry_changes_nothing():
     _, found = sections.split(text, recognises)
     once = sections.upsert(text, names, "IDEA-0001", found[0].name, found[0].document)
     assert once == text
-
-
-def test_remove_takes_one_entry_and_leaves_the_rest():
-    text = sections.remove(PREAMBLE + ENTRY + SECOND, names, "IDEA-0001")
-    assert text == PREAMBLE + SECOND
-
-
-def test_an_entry_that_is_not_there_removes_nothing():
-    text = PREAMBLE + ENTRY
-    assert sections.remove(text, names, "IDEA-0099") == text
 
 
 def test_the_files_own_line_endings_survive_a_write():

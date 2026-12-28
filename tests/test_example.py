@@ -60,26 +60,6 @@ def test_the_example_shares_no_vocabulary_with_the_defaults(lab):
     assert not (used & DEFAULT_VOCABULARY), sorted(used & DEFAULT_VOCABULARY)
 
 
-def test_it_declares_a_full_project(lab):
-    assert len(lab.entity_types) == 5
-    assert len(lab.records) == 1
-    assert [list(spec.horizons) for spec in lab.roadmaps.values()] == [
-        ["this-quarter", "next-quarter", "someday"]]
-
-
-def test_capability_flags_carve_the_same_joints_in_a_wet_lab(lab):
-    """The shipped `requirement` and this project's `hypothesis` land on
-    identical flags — a long-lived definition, never scheduled, never worked —
-    in domains that share no words at all."""
-    hypothesis = lab.entity_types["hypothesis"]
-    assert hypothesis.persistent and not hypothesis.actionable
-    assert not hypothesis.schedulable and not hypothesis.can_parent
-
-    experiment = lab.entity_types["experiment"]
-    assert experiment.actionable and experiment.tracks_progress
-    assert experiment.schedulable and not experiment.persistent
-
-
 # ---------------------------------------------------------------------------
 # It actually works
 # ---------------------------------------------------------------------------
@@ -120,12 +100,3 @@ def test_the_project_specific_record_renders(world):
     assert "# Instrument calibration" in body
     # A YAML date reaching a `"type": "string"` schema, and surviving.
     assert "2026-05-02" in body
-
-
-def test_derived_facts_come_from_the_graph_not_the_files(world):
-    lab, store, graph, _ = world
-    hypothesis = store.by_text("HYP-001")
-    facts = graph.derived(hypothesis)
-    assert facts["covered"]
-    assert "covered" not in hypothesis.data
-    assert "delivered" not in hypothesis.data

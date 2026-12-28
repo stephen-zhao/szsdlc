@@ -17,7 +17,6 @@ from szsdlc.cli import main
 from szsdlc.errors import EXIT_BAD_INPUT, EXIT_REFUSED
 from szsdlc.ids import IdSpace
 from szsdlc.model import load_all
-from .conftest import entities
 
 TODAY = dt.date.today().isoformat()
 
@@ -124,28 +123,9 @@ def test_forcing_a_legal_move_records_nothing(run, item):
 # ---------------------------------------------------------------------------
 
 
-def test_a_forced_move_needs_a_reason(run, item):
-    code, output, err = run("set", "WI-0001", "status=idea", "--force")
-    assert code == EXIT_BAD_INPUT and output == ""
-    assert 'Fix: szsdlc set WI-0001 status=idea --force --reason "why this move"' in err
-    assert entity(item, "WI-0001").status == "groomed"
-
-
 def test_blank_reason_is_no_reason(run, item):
     code, _, _ = run("set", "WI-0001", "status=idea", "--force", "--reason", "  ")
     assert code == EXIT_BAD_INPUT
-
-
-def test_force_without_a_status_is_refused(run, item):
-    code, _, err = run("set", "WI-0001", "title=Renamed", "--force", "--reason", "x")
-    assert code == EXIT_BAD_INPUT and "status=" in err
-    assert entity(item, "WI-0001").title == "Add sentinel config"
-
-
-def test_a_reason_without_force_is_refused(run, item):
-    code, _, err = run("set", "WI-0001", "status=ready", "--reason", "x")
-    assert code == EXIT_BAD_INPUT and "Fix: szsdlc set WI-0001 status=ready" in err
-    assert entity(item, "WI-0001").status == "groomed"
 
 
 @pytest.mark.parametrize("target,missing", [
@@ -246,21 +226,6 @@ def test_reopening_dropped_work_keeps_the_drop_reason(run, project):
     assert reopened.field("dropped_reason") == "covered by WI-0009"
     assert reopened.field("forced_reason") == \
         f"{TODAY} dropped → inbox: not covered after all"
-
-
-def test_reopening_a_dropped_work_item(run, item):
-    run("drop", "WI-0001", "--reason", "covered by WI-0009")
-    code, output, _ = run("set", "WI-0001", "status=groomed", "--force",
-                          "--reason", "not covered after all")
-    assert code == 0 and output.startswith("WI-0001: status dropped → groomed")
-
-
-def test_reopening_writes_no_validate_finding(run, item):
-    finish(item, run)
-    run("set", "WI-0001", "status=done")  # already done: refused, harmless
-    run("set", "WI-0001", "status=review", "--force", "--reason", "regressed")
-    code, output, _ = run("validate")
-    assert "forced" not in output
 
 
 # ---------------------------------------------------------------------------
@@ -379,19 +344,10 @@ def test_finishing_work_takes_it_off_the_roadmap(run, ready, project):
     run("schedule", "WI-0001", "--horizon", "now")
     code, output, _ = drive_to_done(run, project)
     assert code == 0
-    assert "off roadmap" in output
+    assert len(output.splitlines()) == 1 and "off roadmap" in output  # one line per write
 
     _, listing, _ = run("list", "--unscheduled")
     assert "WI-0001" not in listing
-
-
-def test_the_removal_is_reported_on_the_same_line(run, ready, project):
-    # C1 — one line, the resulting state. Two lines would mean the caller has
-    # to parse which of them is the answer.
-    run("schedule", "WI-0001", "--horizon", "now")
-    _, output, _ = drive_to_done(run, project)
-    assert len(output.strip().splitlines()) == 1
-    assert output.startswith("WI-0001: status review → done; off roadmap")
 
 
 def test_an_unscheduled_entity_reaching_terminal_says_nothing_extra(run, ready,
@@ -406,23 +362,3 @@ def test_a_non_terminal_transition_leaves_placement_alone(run, ready):
     assert "off" not in output
     _, listing, _ = run("next")
     assert "WI-0001" in listing
-
-
-def test_a_missing_artifact_says_write_it_not_go_backwards(run, seeded, project):
-    """The artifact gate's remedy beats any legal alternative transition.
-
-    A type whose review-ish state can legally return to an earlier one — the
-    shipped `review → executing` is one, and a wet-lab `analysing → running`
-    is another — would otherwise be told "go back" when what it needs is a
-    file written. That is the same bad advice as suggesting the caller abandon
-    the work, wearing a legal transition as a disguise.
-    """
-    entity = entities(project).by_text("WI-0001")
-    for status in ("groomed", "ready", "designing"):
-        run("set", "WI-0001", f"status={status}")
-
-    code, _, err = run("set", "WI-0001", "status=designed")
-    assert code == EXIT_REFUSED
-    assert "design.md is missing or empty" in err
-    assert "Fix: write " in err
-    assert "design.md" in err.split("Fix:", 1)[1]

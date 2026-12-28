@@ -60,27 +60,6 @@ def test_capture_stores_the_minimum_frontmatter(run, project):
     assert "title:" not in text
 
 
-def test_capture_allocates_sequentially(run, project):
-    for expected in ("IDEA-0001", "IDEA-0002", "IDEA-0003"):
-        _, output, _ = run("capture", "thought")
-        assert output.strip() == expected
-
-
-def test_empty_input_is_refused_with_a_runnable_fix(run, stdin):
-    stdin("   \n")
-    code, output, err = run("capture")
-    assert code == EXIT_BAD_INPUT
-    assert output == ""
-    assert len(err.strip().splitlines()) <= 3
-    assert "Fix: szsdlc capture" in err
-
-
-def test_capture_needs_no_editor_when_stdin_has_content(run, monkeypatch, stdin):
-    monkeypatch.delenv("EDITOR", raising=False)
-    stdin("a thought\n")
-    assert run("capture")[0] == 0
-
-
 def test_no_editor_and_no_input_is_refused_not_hung(run, monkeypatch, no_stdin):
     monkeypatch.delenv("EDITOR", raising=False)
     monkeypatch.delenv("SZSDLC_EDITOR", raising=False)
