@@ -145,6 +145,25 @@ def tombstoned_references(graph: Graph) -> list[Finding]:
     ]
 
 
+def converted_but_present(store: EntityStore, graph: Graph) -> list[Finding]:
+    """An entity whose id a tombstone redirects: `convert` stopped before deleting it.
+
+    Its references already reach the new entity, so this one is a leftover.
+    """
+    findings = []
+    for entity in store:
+        if entity.id.text not in graph.ids.tombstones:
+            continue
+        where = entity.home or entity.path
+        findings.append(Finding(
+            kind="tombstoned-exists", ref=entity.id.text,
+            message=(f"was converted to {graph.ids.tombstones.resolve(entity.id.text)} "
+                     f"but still exists in {where}"),
+            fix=(f"delete its section from {where}" if entity.layout == "section" else f"delete {where}"),
+        ))
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Status against reality
 # ---------------------------------------------------------------------------
@@ -528,6 +547,7 @@ def run(config: Config, store: EntityStore, graph: Graph,
     findings += unknown_statuses(store)
     findings += graph.structural_findings()
     findings += tombstoned_references(graph)
+    findings += converted_but_present(store, graph)
     findings += gate_disagreements(store)
     findings += progress_disagreements(store)
     findings += scheduling_findings(config, store, roadmaps)

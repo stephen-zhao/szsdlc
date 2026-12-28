@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 from dataclasses import dataclass
 
@@ -65,13 +66,19 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
         layout=landing,
     )
     assert child.id == new_id
-    if entity.home is not None and child.home is not None:
-        for artifact in entity.artifact_files():
-            shutil.copy2(artifact, child.home / artifact.name)
+    # The old entity goes last. Once it is gone, only the tombstone keeps its
+    # id from dangling, or from being issued again (WI-0108).
+    try:
+        if entity.home is not None and child.home is not None:
+            for artifact in entity.artifact_files():
+                shutil.copy2(artifact, child.home / artifact.name)
+        tombstones = project.ids.tombstones
+        tombstones.record(entity.id.text, child.id.text)
+        tombstones.save()
+    except BaseException:
+        with contextlib.suppress(OSError):
+            child.delete()
+        raise
     entity.delete()
-
-    tombstones = project.ids.tombstones
-    tombstones.record(entity.id.text, child.id.text)
-    tombstones.save()
     _views.redraw(project)
     return ConvertResult(child.id.text, entity.id.text, status)

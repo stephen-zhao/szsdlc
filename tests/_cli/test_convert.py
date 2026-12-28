@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from szsdlc.ids import IdSpace
+import pytest
+
 from szsdlc.ids import IdSpace, Tombstones
+from szsdlc.model import Entity
 
 from .conftest import entities
 
@@ -84,3 +86,47 @@ def test_converting_into_a_dynamic_type_lands_where_the_artifacts_fit(run, proje
     idea = entities(project).by_text("IDEA-0001")
     assert idea.layout == "directory"
     assert (idea.home / "design.md").is_file()
+
+
+def contents(project) -> dict[str, bytes | None]:
+    """Every file with its bytes, and every directory: an empty one left behind counts."""
+    return {str(p.relative_to(project.root)): p.read_bytes() if p.is_file() else None
+            for p in project.root.rglob("*") if "views" not in p.parts}
+
+
+def full_disk(*_, **__):
+    raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize("target", ["spike", "idea"])  # a directory of its own, a section of a shared file
+@pytest.mark.parametrize("step", [(Entity, "save"), (Tombstones, "save")], ids=["new-entity", "tombstone"])
+def test_a_convert_that_fails_changes_nothing(run, project, monkeypatch, step, target):
+    """WI-0108: the old entity used to be deleted before the tombstone was written."""
+    run("new", "epic", "--title", "E")
+    run("capture", "a neighbour")
+    (project.root / "spikes").mkdir(exist_ok=True)
+    before = contents(project)
+    with monkeypatch.context() as patch:
+        patch.setattr(*step, full_disk)
+        code, _, _ = run("convert", "EPIC-0001", target)
+    assert code != 0 and contents(project) == before
+    _, output, _ = run("new", "epic", "--title", "Another")
+    assert output.startswith("EPIC-0002")
+
+
+@pytest.mark.parametrize("ref", ["EPIC-0001", "IDEA-0001"])
+def test_a_convert_stopped_before_the_delete_loses_nothing_and_is_reported(run, project, monkeypatch, ref):
+    run("new", "epic", "--title", "E")
+    run("capture", "a thought")
+    with monkeypatch.context() as patch:
+        patch.setattr(Entity, "delete", full_disk)
+        run("convert", ref, "spike")
+    assert entities(project).by_text(ref) and entities(project).by_text("SPK-0001")
+
+    code, output, error = run("validate")
+    [line] = [line for line in (output + error).splitlines() if "still exists" in line]
+    assert code != 0 and ref in line and "SPK-0001" in line
+
+    entities(project).by_text(ref).delete()  # what the finding's fix says to do
+    assert "still exists" not in "".join(map(str, run("validate")))
+    assert IdSpace(project).resolve(ref).text == "SPK-0001"
