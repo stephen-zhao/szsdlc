@@ -135,7 +135,8 @@ A role skill does a whole job on a loop by composing them:
 `execute`, `close` and `role-engineer` are invoked explicitly rather than on
 your own initiative, because each writes to the project and to the codebase.
 Every role acts under a name of its own (`as=<name>`, passed as `--who`), so
-two agents never collide as one holder.
+two agents never collide as one holder. It signs what it posts with that name,
+`— <name>, Agent`, so a reader can tell agents apart too.
 
 ## When the project lives elsewhere
 

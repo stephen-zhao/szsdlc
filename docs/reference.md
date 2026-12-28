@@ -210,6 +210,35 @@ from, so two agents working one roadmap never both start the same thing.
   `assignee_worktree` and `assignee_branch` are written where declared. The
   default `work_item` and `spike` declare them all.
 
+### How a role signs what it writes
+
+A role skill (`/szsdlc:role-…`) posts on a forge through a person's account.
+So that a reader can tell which agent wrote something, it ends every PR
+description, review reply and comment with its own name, alone on the last
+line:
+
+```
+— engineer-3f9a1c, Agent
+```
+
+The name is the role's `as=<name>`, the one it holds items under
+(`assignee --who`). Commit messages and journal lines are not signed: git and
+the assignment already say who. Every role skill states this rule, and
+`tests/test_skills.py` checks that it does.
+
+**Your harness's own line is separate.** Claude Code adds "Generated with
+Claude Code" to PR descriptions itself, which names the tool and not the agent.
+A skill cannot remove it. A repository can, in its `.claude/settings.json`:
+
+```json
+{ "attribution": { "pr": "" } }
+```
+
+`attribution.commit` does the same for the commit trailer, and
+`attribution.sessionUrl: false` drops the session link. These settings cover
+commits and PRs only: a hosted session may still end its GitHub comments with a
+footer of its own, and the signature then stands above it.
+
 `sync` is not new and is not deprecated. Up to 0.2.4 it rendered *and*, on a
 backend with a remote, reached that remote — a pull before and a push after —
 and that is exactly what it still does. The banner in every generated file says

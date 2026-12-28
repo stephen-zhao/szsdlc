@@ -106,6 +106,17 @@ def test_description_says_when_to_use_it(skill):
     assert "when" in description, "names no situation"
 
 
+@pytest.mark.parametrize("path", [p for p in skill_paths() if kind(p) == "role"], ids=lambda p: p.parent.name)
+def test_a_role_signs_what_it_posts_with_the_name_it_holds_items_by(path):
+    """Roles post through a person's account, so the signature is all that tells one agent from another."""
+    body = frontmatter(path)[1]
+    assert "as=<name>" in body and "--who <name>" in body, "no name of its own"
+    rule = next((item for item in re.split(r"\n(?=- |\n)", body) if "`— <name>, Agent`" in item), None)
+    assert rule, "states no signature"
+    for text in ("PR descriptions", "review replies", "comments", "last line"):
+        assert text in " ".join(rule.split()), text
+
+
 def test_only_the_mutating_skills_refuse_self_invocation(skill):
     meta, _ = frontmatter(skill)
     disabled = bool(meta.get("disable-model-invocation", False))
