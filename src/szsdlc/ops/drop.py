@@ -66,6 +66,7 @@ def drop(params: DropParams, project: Project) -> DropResult:
         # As `log` does: a reason worth keeping earns the entity its directory.
         # Only once the move is known to be legal, so a refusal moves nothing.
         entity = relayout(project.config, project.ids, entity, "directory")
+    _journal.journal_path(entity)  # refused before the status changes, or not at all
     was_terminal = entity.is_terminal
     workflow_module.move(entity, status)
     # Kept wherever the type has room: the field holds the latest drop, the
@@ -76,7 +77,6 @@ def drop(params: DropParams, project: Project) -> DropResult:
     entity.save()
     # After the save, so a failure above leaves no reason for a drop that
     # never happened.
-    if artifact and entity.artifact_path(artifact) is not None:
-        _journal.append_journal(entity, artifact, _journal.dropped_line(before, status, reason))
+    _journal.append_journal(entity, _journal.dropped_line(before, status, reason))
     _views.redraw(project)
     return DropResult(entity.id.text, before, status, reason, tuple(notes))

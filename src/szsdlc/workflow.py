@@ -68,6 +68,8 @@ def unmet_gates(entity: Entity, status: str) -> list[Gate]:
         path = entity.artifact_path(artifact)
         if path is not None:
             remedy = f"write {path}, then rerun"
+        elif entity.home is not None:
+            remedy = f"replace {entity.home / artifact}, a link out of the entity, with a file, then rerun"
         elif entity.type.is_dynamic_layout:
             # It has nowhere to put one *yet*. Needing an artifact is how an
             # entry earns a directory, so the fix is to give it one, not a shrug.

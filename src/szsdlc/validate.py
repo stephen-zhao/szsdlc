@@ -377,6 +377,23 @@ def orphan_files(config: Config, store: EntityStore) -> list[Finding]:
     return findings
 
 
+def artifacts_outside(config: Config, store: EntityStore) -> list[Finding]:
+    """A link out of its entity, declared as an artifact or not: neither read, copied nor written."""
+    findings = []
+    for entity in store:
+        if entity.home is None:
+            continue
+        links = {path.name for path in entity.home.iterdir() if path.is_symlink()}
+        for name in sorted((links | set(entity.type.artifacts)) - {config.entity_filename}):
+            if entity.artifact_path(name) is None:
+                findings.append(Finding(
+                    kind="artifact-outside", ref=entity.id.text,
+                    message=f"{name} is a link out of {entity.home}, so it is not used",
+                    fix=f"replace {entity.home / name} with a file",
+                ))
+    return findings
+
+
 def broken_links(config: Config, store: EntityStore, graph: Graph) -> list[Finding]:
     """Wikilinks and relative markdown links that point nowhere."""
     findings = []
@@ -563,6 +580,7 @@ def run(config: Config, store: EntityStore, graph: Graph,
     findings += intake_findings(config, store, graph)
     findings += tag_findings(config, store)
     findings += orphan_files(config, store)
+    findings += artifacts_outside(config, store)
     findings += broken_links(config, store, graph)
     findings += name_mismatches(store)
     findings += stale_generated(config, store, graph, roadmaps)

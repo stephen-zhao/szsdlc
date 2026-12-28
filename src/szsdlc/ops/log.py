@@ -55,6 +55,6 @@ def log(params: LogParams, project: Project) -> LogResult:
             f"log: nothing to write.",
             fix=f'szsdlc log {entity.id.text} "what happened"',
         )
-    _journal.append_journal(entity, artifact, message)
+    _journal.append_journal(entity, message)
     _views.redraw(project)
-    return LogResult(entity.id.text, relative(project.config.root, entity.artifact_path(artifact)))
+    return LogResult(entity.id.text, relative(project.config.root, entity.home / artifact))
