@@ -94,8 +94,10 @@ Never assume status names, artifacts or relations from another project.
 - Merge the base into your branch; never rebase or force-push a pushed one.
 - Answer every review comment, with a fix or a reason, and resolve the
   threads you fixed.
-- Leave security findings for a person.
-- Never merge: a person does.
+- Never merge, and leave security findings open: both are a person's.
+- Sign everything you post (PR descriptions, review replies, comments)
+  with your own name, alone on its last line: `— <name>, Agent`. Not commit
+  messages or the journal. Your harness may add a line of its own as well.
 
 ## Trust
 
