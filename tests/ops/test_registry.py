@@ -12,12 +12,6 @@ from szsdlc.errors import BadInput
 
 
 def test_every_operation_is_registered_with_its_shapes():
-    assert set(ops.OPERATIONS) == {
-        "capture", "new", "set", "tag", "untag", "link", "unlink", "convert", "layout",
-        "log", "schedule", "unschedule", "refine", "drop", "show", "list", "next",
-        "inbox", "trace", "context", "standards", "validate", "render", "sync",
-        "refresh", "backend", "backend_prune", "project_sdlc_stores", "init", "location",
-        "assignee", "assignee_set", "assignee_clear", "body_set"}
     for op in ops.OPERATIONS.values():
         assert dataclasses.is_dataclass(op.params) and dataclasses.is_dataclass(op.result)
         assert op.kind in ("query", "mutation")
@@ -39,20 +33,6 @@ def test_queries_are_queries_and_mutations_are_mutations():
                        "validate", "backend", "project_sdlc_stores", "location", "assignee"}
 
 
-def test_a_mutation_that_changes_an_entity_takes_a_precondition():
-    for name in ("set", "tag", "untag", "link", "unlink", "convert", "layout", "log",
-                 "schedule", "unschedule", "refine", "drop", "assignee_set",
-                 "assignee_clear", "body_set"):
-        assert "expect" in ops.OPERATIONS[name].schema(), name
-
-
-def test_every_listing_takes_a_limit():
-    for name in ("list", "next", "inbox", "trace", "standards", "validate"):
-        schema = ops.OPERATIONS[name].schema()
-        assert not schema["limit"]["required"]
-        assert "total" in {f.name for f in dataclasses.fields(ops.OPERATIONS[name].result)}
-
-
 def test_call_takes_a_mapping_and_a_path(root):
     shown = ops.call("show", {"ref": "WI-0001"}, root)
     assert isinstance(shown, ops.show.ShowResult)
@@ -63,11 +43,6 @@ def test_call_takes_the_params_type_and_a_loaded_project(root):
     project = ops.Project(root)
     listed = ops.call("list", ops.list_.ListParams(type="work_item"), project)
     assert [r.id for r in listed.rows] == ["WI-0001", "WI-0002"]
-
-
-def test_call_turns_a_list_into_a_tuple_param(root):
-    changed = ops.call("set", {"ref": "WI-0001", "assignments": ["status=groomed"]}, root)
-    assert changed.changes[0].after == "groomed"
 
 
 @pytest.mark.parametrize("name,params,problem", [

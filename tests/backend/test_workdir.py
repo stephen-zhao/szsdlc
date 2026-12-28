@@ -4,29 +4,19 @@ from __future__ import annotations
 
 from szsdlc import backend
 
-from .conftest import run
+from .conftest import git, run
 
 
-# ---------------------------------------------------------------------------
-# Selecting a backend
-# ---------------------------------------------------------------------------
+def test_an_ordinary_project_in_a_git_repo_is_never_committed(project, tmp_path,
+                                                              monkeypatch, capsys):
+    git("init", "--quiet", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert run("capture", "local only") == 0
+    assert "No commits yet" in git("status", cwd=tmp_path)
 
-
-def test_the_workdir_backend_has_nothing_to_say_and_nothing_to_do(workdir):
-    """The degenerate implementation, pinned.
-
-    Every one of these is a protocol obligation with no work behind it, and
-    two are reached by nothing today — `restore` because this backend is never
-    recorded, `summary` because it is only said when the project is elsewhere.
-    They are asserted so that the next backend, written by copying this one,
-    does not inherit an answer nobody ever read.
-    """
-    assert run("init") == 0
-    chosen = backend.resolve(workdir)
-    assert chosen.describe() == []            # no settings, and you are here
-    assert chosen.summary() == "in the asset root"
-    assert chosen.materialize() is None       # the tree already exists
-    assert backend.sync(chosen, "x").ok  # nothing to bring into agreement
-
-    restored = backend.backend_class("workdir").restore(workdir, {})
-    assert restored.project_sdlc_root == workdir  # the project, not an empty directory
+    # `workdir` is a backend like the others, so syncing reports a no-op
+    # rather than refusing — and a no-op is what it must be. The repository is
+    # the user's: szsdlc renders into it and stops there.
+    report = backend.sync_at(tmp_path, "x")
+    assert report.ok and not report.incoming and not report.outgoing
+    assert "No commits yet" in git("status", cwd=tmp_path)

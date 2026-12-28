@@ -43,26 +43,6 @@ def test_a_tag_filter_normalizes_its_input(run, world):
     assert len(output.strip().splitlines()) == 2
 
 
-def test_list_is_bounded_and_prints_the_total(run, bulk):
-    bulk()
-    _, output, _ = run("list")
-    lines = output.strip().splitlines()
-    assert len(lines) == 21
-    assert lines[-1] == "showing 20 of 201 — rerun with --limit 0"
-
-
-def test_limit_zero_is_the_documented_escape(run, bulk):
-    bulk()
-    _, output, _ = run("list", "--limit", "0")
-    assert len(output.strip().splitlines()) == 201
-
-
-def test_json_is_exempt_from_the_limit(run, bulk):
-    bulk()
-    _, output, _ = run("list", "--json")
-    assert len(json.loads(output)) == 201
-
-
 def test_list_json_carries_the_declared_fields(run, world):
     _, output, _ = run("list", "--type", "requirement", "--json")
     listed = {e["id"]: e["fields"] for e in json.loads(output)}

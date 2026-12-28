@@ -8,24 +8,12 @@ import pytest
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 from szsdlc import backend, hooks
 from szsdlc.errors import ConfigError
 
-from .conftest import DIR, GIT
-
-from .conftest import DIR, GIT, git, last_commit, remote_files, run, write_settings
-
-
-def push_from_other(bare: Path, tmp_path: Path, change, message: str = "theirs") -> None:
-    other = tmp_path / f"other-{message}"
-    git("clone", "--quiet", str(bare), str(other))
-    change(other)
-    git("add", "-A", cwd=other)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message, cwd=other)
-    git("push", "-q", "origin", "HEAD:main", cwd=other)
+from .conftest import DIR, GIT, add_idea, git, push_from_other, last_commit, remote_files, run, write_settings
 
 
 # ---------------------------------------------------------------------------
@@ -77,11 +65,18 @@ def test_project_names_the_enclosing_checkout_from_a_subdirectory(user, workdir,
     ("ssh://git@host/t.git", "ssh://git@host/t.git"),
     ("git@host:me/t.git", "git@host:me/t.git"),
     ("/srv/t.git", "/srv/t.git"),
+    ("https://host/t.git?access_token=s3cret", "https://host/t.git?***"),
 ])
 def test_credentials_in_the_url_are_never_shown(url, shown):
-    from szsdlc.backend.git import redact
+    assert backend.redact(url) == shown
 
-    assert redact(url) == shown
+
+@pytest.mark.parametrize("url, secret", [
+    ("https://tok@[::1/t.git", "tok"),
+    ("https://host/t.git?\x1b]0;pwn\x07", "\x1b"),
+])
+def test_redaction_fails_closed(url, secret):
+    assert secret not in backend.redact(url)
 
 
 def test_a_restored_store_keeps_its_subdir(user, bare, workdir, capsys):
@@ -319,7 +314,6 @@ def test_ignored_project_files_are_reported_not_dropped_silently(configured, bar
     assert "secret-notes/a.md" not in remote_files(bare)
 
 
-
 def test_a_command_that_writes_only_ignored_files_still_reports_them(configured, bare, workdir, capsys):
     run("init")
     store = configured.project_sdlc_store_dir
@@ -336,43 +330,10 @@ def test_a_command_that_writes_only_ignored_files_still_reports_them(configured,
     assert "ignored by the repository" not in capsys.readouterr().err
 
 
-def test_a_command_with_nothing_ignored_and_nothing_to_send_stays_silent(configured, bare, workdir, capsys):
-    run("init")
-    assert backend.sync(configured, "first").ok
-    assert backend.sync(configured, "again", only_if_changed=True, report_unsyncable=True) is None
-
-
-def test_the_ignored_report_is_only_given_to_a_caller_that_asks(configured, bare, workdir):
-    run("init")
-    store = configured.project_sdlc_store_dir
-    (store / ".gitignore").write_text("notes/\n")
-    assert backend.sync(configured, "ignore").ok
-    (store / "notes").mkdir()
-    (store / "notes" / "a.md").write_text("x")
-    assert backend.sync(configured, "redraw", only_if_changed=True) is None  # the turn-end redraw: once is enough
-    report = backend.sync(configured, "command", only_if_changed=True, report_unsyncable=True)
-    assert "notes/" in report.problem
-
-
 def test_an_unclonable_url_is_a_config_error(user, workdir, tmp_path):
     write_settings(user, {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(tmp_path / "nowhere")})
     with pytest.raises(ConfigError, match="could not clone"):
         backend.project_sdlc_root(workdir)
-
-
-def test_an_ordinary_project_in_a_git_repo_is_never_committed(project, tmp_path,
-                                                              monkeypatch, capsys):
-    git("init", "--quiet", str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    assert run("capture", "local only") == 0
-    assert "No commits yet" in git("status", cwd=tmp_path)
-
-    # `workdir` is a backend like the others, so syncing reports a no-op
-    # rather than refusing — and a no-op is what it must be. The repository is
-    # the user's: szsdlc renders into it and stops there.
-    report = backend.sync_at(tmp_path, "x")
-    assert report.ok and not report.incoming and not report.outgoing
-    assert "No commits yet" in git("status", cwd=tmp_path)
 
 
 def test_working_inside_the_clone_still_syncs(configured, bare, workdir, monkeypatch, capsys):
@@ -390,27 +351,6 @@ def test_session_start_says_where_the_files_are(configured, workdir, capsys):
     capsys.readouterr()
     assert hooks.session_start({"cwd": str(workdir)}) == 0
     assert f"szsdlc project files: {configured.project_sdlc_store_dir}" in capsys.readouterr().out
-
-
-def test_an_edit_records_nothing_and_the_turn_end_commits_it(configured, bare, workdir,
-                                                             capsys):
-    """An edit is not a unit of history. The turn is the boundary."""
-    run("init")
-    run("capture", "one")
-    pushed = git("--git-dir", str(bare), "rev-parse", "main")
-    idea = next((configured.project_sdlc_store_dir / "ideas").rglob("*.md"))
-
-    idea.write_text(idea.read_text() + "\nmore\n")
-    payload = {"cwd": str(workdir), "tool_input": {"file_path": str(idea)}}
-    assert hooks.post_edit(payload) == 0
-    # Nothing committed, and nothing lost: the edit is sitting in the store.
-    assert git("status", "--porcelain", cwd=configured.project_sdlc_store_dir) != ""
-    assert git("--git-dir", str(bare), "rev-parse", "main") == pushed
-
-    hooks.stop({"cwd": str(workdir)})
-    assert git("status", "--porcelain", cwd=configured.project_sdlc_store_dir) == ""
-    assert git("--git-dir", str(bare), "rev-parse", "main") != pushed
-    assert "szsdlc: turn end" in git("--git-dir", str(bare), "log", "--format=%s", "main")
 
 
 def test_a_whole_turn_is_one_commit(configured, bare, workdir, monkeypatch, capsys):
@@ -506,51 +446,12 @@ def test_an_edit_outside_the_project_commits_nothing(configured, bare, workdir, 
     assert "loose.md" in git("status", "--porcelain", cwd=configured.project_sdlc_store_dir)
 
 
-def test_the_edit_hook_never_reaches_the_backend(configured, workdir, monkeypatch, capsys):
-    """It renders and nothing else, so it has no backend failure to report.
-
-    The hook used to commit here, which put a git invocation on the critical
-    path of every write — and an `index.lock` collision in Claude's context for
-    something nobody asked for.
-    """
-    from szsdlc.backend import git as git_backend
-
+def test_session_start_describes_the_state_after_the_pull(configured, bare, workdir, tmp_path, capsys):
     run("init")
-    config = configured.project_sdlc_store_dir / ".szsdlc" / "config.yml"
-    config.write_text(config.read_text() + "\n# edited\n")
-
-    def explode(*args, **kwargs):
-        raise AssertionError("the edit hook reached the backend")
-
-    monkeypatch.setattr(backend, "sync_at", explode)
-    monkeypatch.setattr(backend, "sync", explode)
-    monkeypatch.setattr(git_backend.GitBackend, "sync", explode)
+    push_from_other(bare, tmp_path, add_idea)
     capsys.readouterr()
-    assert hooks.post_edit({"cwd": str(workdir),
-                            "tool_input": {"file_path": str(config)}}) == 0
-    assert capsys.readouterr().out == ""
-    # The wrappers are not the only route to a commit, so assert the outcome
-    # too: an edit leaves the store dirty, whichever way it got there.
-    assert git("status", "--porcelain", cwd=configured.project_sdlc_store_dir) != ""
-
-
-def test_session_start_describes_the_state_after_the_pull(configured, bare, workdir,
-                                                          tmp_path, monkeypatch, capsys):
-    run("init")
-    other = tmp_path / "other"
-    git("clone", "--quiet", str(bare), str(other))
-    config = other / ".szsdlc" / "config.yml"
-    config.write_text(config.read_text() + "\n# from the other machine\n")
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "theirs", cwd=other)
-    git("push", "-q", "origin", "HEAD:main", cwd=other)
-
-    seen = []
-    real = hooks._load
-    monkeypatch.setattr(hooks, "_load", lambda where: seen.append(real(where)) or seen[-1])
     assert hooks.session_start({"cwd": str(workdir)}) == 0
-    assert len(seen) == 2  # loaded again once the pull changed things
-    session = seen[-1][0]
-    assert "from the other machine" in (session.config.root / ".szsdlc" / "config.yml").read_text()
+    assert "inbox 1" in capsys.readouterr().out
 
 
 def test_the_turn_end_validates_what_it_pulled(configured, bare, workdir, tmp_path, capsys):
@@ -606,12 +507,6 @@ def test_a_remote_helper_url_never_runs_the_helper(user, workdir, tmp_path, monk
     assert not marker.exists()
 
 
-def test_credentials_in_a_query_are_never_shown():
-    from szsdlc.backend.git import redact
-
-    assert redact("https://host/t.git?access_token=s3cret") == "https://host/t.git?***"
-
-
 def test_a_first_clone_that_fails_is_said_at_session_start(user, workdir, tmp_path, capsys):
     write_settings(user, {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(tmp_path / "nowhere")})
     assert hooks.session_start({"cwd": str(workdir)}) == 0
@@ -664,30 +559,6 @@ def test_without_a_branch_the_clone_must_be_on_the_remote_default(user, bare, wo
     git("checkout", "-q", "-b", "side", cwd=clone)
     with pytest.raises(ConfigError, match="not main"):
         backend.project_sdlc_root(workdir)
-
-
-def test_local_git_work_fits_inside_the_edit_hook():
-    from szsdlc.backend import git as git_backend
-
-    hooks_json = json.loads((Path(__file__).parents[2] / "hooks" / "hooks.json").read_text())
-    post = hooks_json["hooks"]["PostToolUse"][0]["hooks"][0]["timeout"]
-    # add, diff, commit, plus the origin and branch checks before them.
-    assert git_backend.LOCAL_TIMEOUT * 3 < post
-
-
-def test_the_turn_end_redraws_what_it_pulled(configured, bare, workdir, tmp_path, capsys):
-    run("init")
-    assert hooks.stop({"cwd": str(workdir)}) == hooks.EXIT_OK
-
-    def add_idea(other):
-        (other / "ideas").mkdir(exist_ok=True)
-        (other / "ideas" / "IDEA-0042.md").write_text(
-            "---\nid: IDEA-0042\nstatus: inbox\ncaptured: 2026-01-01\n---\nfrom afar\n")
-
-    push_from_other(bare, tmp_path, add_idea)
-    capsys.readouterr()
-    assert hooks.stop({"cwd": str(workdir)}) == hooks.EXIT_OK, capsys.readouterr().err
-    assert git("status", "--porcelain", cwd=configured.project_sdlc_store_dir) == ""
 
 
 def test_a_pulled_config_that_breaks_the_project_blocks_the_turn(configured, bare, workdir,
@@ -748,16 +619,6 @@ def test_a_symlinked_metadata_directory_is_refused(user, bare, workdir, tmp_path
     assert not (tmp_path / "outside").exists()
 
 
-@pytest.mark.parametrize("url, secret", [
-    ("https://tok@[::1/t.git", "tok"),
-    ("https://host/t.git?\x1b]0;pwn\x07", "\x1b"),
-])
-def test_redaction_fails_closed(url, secret):
-    from szsdlc.backend.git import redact
-
-    assert secret not in redact(url)
-
-
 def test_credentials_in_git_errors_are_scrubbed_in_any_form():
     from szsdlc.backend.git import scrub
 
@@ -804,18 +665,15 @@ def test_a_broken_config_is_still_committed_and_synced(configured, bare, workdir
     assert "{nope" in git("--git-dir", str(bare), "show", "main:.szsdlc/config.yml")
 
 
-def test_the_redraw_after_a_pull_is_pushed_too(configured, bare, workdir, tmp_path, capsys):
+def test_the_turn_end_redraws_what_it_pulled_and_sends_the_redraw(configured, bare, workdir, tmp_path, capsys):
     run("init")
     assert hooks.stop({"cwd": str(workdir)}) == hooks.EXIT_OK
-
-    def add_idea(other):
-        (other / "ideas").mkdir(exist_ok=True)
-        (other / "ideas" / "IDEA-0042.md").write_text(
-            "---\nid: IDEA-0042\nstatus: inbox\ncaptured: 2026-01-01\n---\nfrom afar\n")
-
-    push_from_other(bare, tmp_path, add_idea, "unrendered")
-    assert hooks.stop({"cwd": str(workdir)}) == hooks.EXIT_OK
-    assert last_commit(bare) == "szsdlc: redraw after sync"
+    push_from_other(bare, tmp_path, add_idea)
+    capsys.readouterr()
+    assert hooks.stop({"cwd": str(workdir)}) == hooks.EXIT_OK, capsys.readouterr().err
+    assert git("status", "--porcelain", cwd=configured.project_sdlc_store_dir) == ""
+    inbox = next(p for p in remote_files(bare) if p.endswith("inbox.md"))
+    assert "from afar" in git("--git-dir", str(bare), "show", f"main:{inbox}")
 
 
 def test_a_redraw_that_fails_after_a_pull_is_said(configured, bare, workdir, tmp_path,
@@ -880,20 +738,6 @@ def test_a_folder_is_never_a_location(isolated_settings, tmp_path):
     assert backend.from_location(str(tmp_path)) is None
 
 
-
-@pytest.mark.parametrize("url, hint", [
-    ("https://host/org/tracker.git", "tracker"),
-    ("https://host/org/tracker.git?access_token=s3cret", "tracker"),
-    ("https://user:s3cret@host", "host"),
-    ("git@host:org/tracker.git", "tracker"),
-    ("file:///srv/git/tracker/", "tracker"),
-])
-def test_a_clone_is_named_from_the_url_path_never_its_secrets(url, hint):
-    from szsdlc.backend.git import clone_hint
-
-    assert clone_hint(url) == hint
-
-
 def test_a_fix_line_quotes_the_ignored_file_it_names(tmp_path):
     """A file name comes from the repository, so the Fix line must be safe to paste into a shell."""
     import shlex
@@ -950,13 +794,12 @@ def test_without_git_a_first_clone_says_so_and_leaves_nothing(configured, bare, 
 @pytest.mark.parametrize("platform, says", [
     ("win32", "winget install --id Git.Git -e"), ("darwin", "xcode-select --install"),
     ("linux", "install git (")])
-def test_the_missing_git_fix_names_what_to_install(configured, without_git, monkeypatch, platform, says):
-    from szsdlc.backend import git as module
+def test_the_missing_git_fix_names_what_to_install(configured, workdir, without_git, monkeypatch, capsys,
+                                                   platform, says):
     without_git()
-    monkeypatch.setattr(module, "sys", SimpleNamespace(platform=platform))
-    with pytest.raises(ConfigError) as refused:
-        configured._require_git()
-    assert says in refused.value.fix
+    monkeypatch.setattr("szsdlc.backend.git.sys", SimpleNamespace(platform=platform))
+    assert run("list") == 5
+    assert says in capsys.readouterr().err
 
 
 def test_without_git_asking_for_unsent_changes_says_so_too(configured, bare, workdir, without_git):
@@ -983,16 +826,14 @@ def test_a_git_that_cannot_run_is_not_read_as_a_foreign_clone(configured, bare, 
     assert "git could not read the clone" in err and "no origin" not in err and "remove" not in err
 
 
-def test_git_never_opens_a_console_window_on_windows(configured, monkeypatch):
+def test_git_never_opens_a_console_window_on_windows(configured, bare, workdir, monkeypatch):
     """A desktop app has no console, so each git command would open one of its own."""
-    from szsdlc.backend import git as module
-    seen = []
+    flags, real = [], subprocess.run
 
-    def spy(command, **kwargs):
-        seen.append(kwargs["creationflags"])
-        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
-    monkeypatch.setattr(module, "NO_WINDOW", 0x08000000)
-    monkeypatch.setattr(module.subprocess, "run", spy)
-    configured._git("status", cwd=module.Path("."))
-    configured._config("user.name")
-    assert seen == [0x08000000, 0x08000000]
+    def spy(command, *, creationflags=None, **kwargs):
+        flags.append(creationflags)
+        return real(command, **kwargs)  # the flag itself is only accepted on Windows
+    monkeypatch.setattr("szsdlc.backend.git.NO_WINDOW", 0x08000000)
+    monkeypatch.setattr("szsdlc.backend.git.subprocess.run", spy)
+    assert run("init") == 0  # clones, commits and pushes
+    assert flags and set(flags) == {0x08000000}

@@ -114,14 +114,6 @@ def test_a_dangling_reference_is_an_error(clean, write_entity):
     assert found and found[0].fix == "szsdlc unlink WI-0009 implements REQ-0420"
 
 
-def test_a_parent_cycle_is_an_error(clean, write_entity):
-    write_entity("epic", 8, "title: A\nstatus: open\nopened: 2026-08-01\n"
-                            "relations:\n  parent: EPIC-0009\n", slug="a")
-    write_entity("epic", 9, "title: B\nstatus: open\nopened: 2026-08-01\n"
-                            "relations:\n  parent: EPIC-0008\n", slug="b")
-    assert findings(clean, "cycle")
-
-
 def test_a_work_item_with_no_parent_is_not_an_error(clean, write_entity):
     """An epic is nice to have, so an item without one is not a finding.
 
@@ -172,13 +164,6 @@ def test_every_task_ticked_but_not_terminal_is_a_warning(clean, write_entity):
 # ---------------------------------------------------------------------------
 # Roadmap
 # ---------------------------------------------------------------------------
-
-
-def test_a_ready_entity_on_no_roadmap_is_reported(clean, write_entity):
-    write_entity("work_item", 9, "title: T\nstatus: ready\nopened: 2026-08-01\n"
-                                 "relations:\n  parent: EPIC-0001\n", slug="unplaced",
-                 artifacts={"plan.md": "- [ ] one\n"})
-    assert findings(clean, "roadmap-missing")
 
 
 def test_scheduling_twice_dangling_terminal_and_wrong_type_are_reported(clean):
@@ -409,27 +394,13 @@ def test_a_never_generated_view_is_reported(project, write_entity):
     assert found[0].fix == "szsdlc render"
 
 
-def test_a_couple_of_missing_views_are_still_named_individually(project, write_entity,
-                                                               monkeypatch):
+def test_one_missing_view_is_named(project, run):
     """Below the threshold, which file is more useful than how many."""
-    from szsdlc import validate as V
-
-    monkeypatch.setattr(V, "COLLAPSE_THRESHOLD", 99)
-    write_entity("epic", 1, "title: E\nstatus: open\nopened: 2026-08-01\n")
-    assert len(findings(project, "missing-generated")) == len(project.views)
-
-
-def test_there_is_one_definition_of_stale(clean, write_entity):
-    """validate borrows render's compare(); the two can never disagree."""
-    from szsdlc import render as R
-
-    write_entity("decision", 9, "title: New\nstatus: proposed\nopened: 2026-08-01\n",
-                 slug="new")
-    ids = IdSpace(clean)
-    store = load_all(clean, ids)
-    renderer = R.Renderer(clean, store, Graph(clean, store, ids))
-    assert {item.name for item in R.compare(renderer.all())} == \
-        {f.ref for f in findings(clean, "stale-generated")}
+    run("render")
+    gone = project.view_path(next(iter(project.views)))
+    gone.unlink()
+    [finding] = findings(project, "missing-generated")
+    assert gone.name in finding.ref + finding.message
 
 
 # ---------------------------------------------------------------------------

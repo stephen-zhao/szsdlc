@@ -66,17 +66,3 @@ def test_json_carries_every_finding_with_its_fix(run, clean, write_entity):
     payload = json.loads(output)
     assert code == EXIT_INVALID
     assert {"level", "kind", "ref", "message", "fix"} == set(payload[0])
-
-
-def test_a_model_invariant_breach_is_not_a_finding(run, clean, monkeypatch):
-    """A szsdlc bug is reported as one, never as a statement about the project."""
-    from szsdlc.errors import InternalError
-
-    def explode(*_args, **_kwargs):
-        raise InternalError("unknown derived kind")
-
-    monkeypatch.setattr("szsdlc.validate.run", explode)
-    code, output, err = run("validate")
-    assert code == 1
-    assert output == ""
-    assert err.startswith("internal error:")

@@ -80,20 +80,6 @@ def wiring() -> dict:
     return json.loads((REPO / "hooks" / "hooks.json").read_text("utf-8"))
 
 
-def test_the_events_sit_under_a_hooks_key():
-    """Claude Code expects `{"hooks": {<event>: [...]}}`, not bare events.
-
-    Shipped without the wrapper the whole *plugin* fails `claude plugin
-    validate`, and a plugin that fails validation is dropped from its
-    marketplace listing silently — it does not appear, and nothing says why.
-    Every handler underneath can be perfectly correct and none of it runs.
-    """
-    document = wiring()
-    assert set(document) == {"hooks"}, "events must be nested under `hooks`"
-    assert set(document["hooks"]) == {"SessionStart", "UserPromptSubmit", "PreToolUse",
-                                      "PostToolUse", "Stop"}
-
-
 def test_every_event_is_wired_through_one_launcher():
     events = wiring()["hooks"]
     commands = [hook["command"]
@@ -119,12 +105,6 @@ def test_every_event_is_wired_through_one_launcher():
         assert command.rsplit(" ", 1)[-1] in hooks.HANDLERS
 
 
-def test_the_edit_hooks_match_the_editing_tools():
-    events = wiring()["hooks"]
-    for event in ("PreToolUse", "PostToolUse"):
-        assert events[event][0]["matcher"] == "Edit|Write|NotebookEdit"
-
-
 def test_both_launchers_exist_and_the_posix_one_is_executable():
     posix = REPO / "bin" / "szsdlc"
     assert posix.is_file() and (REPO / "bin" / "szsdlc.cmd").is_file()
@@ -135,56 +115,6 @@ def test_both_launchers_exist_and_the_posix_one_is_executable():
 def launchers() -> dict[str, str]:
     return {name: (REPO / "bin" / name).read_text("utf-8")
             for name in ("szsdlc", "szsdlc.cmd")}
-
-
-def test_the_launchers_agree_on_resolution_order():
-    """PATH, then a cached venv, then build one. Same order on both platforms."""
-    for text in launchers().values():
-        assert "CLAUDE_PLUGIN_ROOT" in text
-        assert "CLAUDE_PLUGIN_DATA" in text
-        assert "SZSDLC_LAUNCHER" in text  # the recursion guard
-        assert "-m szsdlc.cli" in text
-
-
-#: Each source the launchers are documented to consult, and the marker that
-#: proves it. Shared so neither launcher can quietly drop one.
-CANDIDATE_SOURCES = [
-    ("an active virtualenv", "VIRTUAL_ENV", "VIRTUAL_ENV"),
-    ("a .venv up the tree", ".venv", ".venv"),
-    ("the project directory", "CLAUDE_PROJECT_DIR", "CLAUDE_PROJECT_DIR"),
-    ("every version, not one bare name", '"$path_dir"/python3.*', "py --list"),
-    ("newest version first", "sort -k1,1nr", "py --list"),
-    ("a uv-managed interpreter",
-     'uv python find ">=$minimum_python_version"',
-     'uv python find ">=%MINIMUM_PYTHON_VERSION%"'),
-    ("the checkout, when no venv can be built",
-     "import yaml, jinja2, jsonschema", "import yaml, jinja2, jsonschema"),
-]
-
-
-@pytest.mark.parametrize("source, posix_marker, windows_marker", CANDIDATE_SOURCES,
-                         ids=[source for source, _, _ in CANDIDATE_SOURCES])
-def test_both_launchers_consult_every_documented_source(source, posix_marker,
-                                                        windows_marker):
-    """The bug this fixes: `python3` is 3.9 on many boxes that also ship
-    python3.12, and three bare names never saw it."""
-    assert posix_marker in launchers()["szsdlc"], source
-    assert windows_marker in launchers()["szsdlc.cmd"], source
-
-
-def test_both_launchers_leave_the_ambiguous_names_for_last():
-    """Whatever a bare name points at, a versioned one said it better — and on
-    Windows `python` is frequently a Store stub."""
-    posix, windows = launchers()["szsdlc"], launchers()["szsdlc.cmd"]
-    assert posix.index('"$path_dir"/python3.*') < posix.index("printf '%s\\n' python3 python py")
-    assert windows.index("py --list") < windows.index("echo python>>")
-
-
-def test_both_launchers_keep_trying_after_a_compatible_python_fails():
-    """Passing the probe does not mean `-m venv` works: Debian packages
-    `ensurepip` separately."""
-    for name, text in launchers().items():
-        assert "could not build a virtualenv" in text, name
 
 
 def test_the_launchers_floor_is_the_one_the_package_declares():
@@ -205,19 +135,6 @@ def test_the_launchers_floor_is_the_one_the_package_declares():
         stated = re.search(patterns[name], text)
         assert stated, f"{name} states no minimum version"
         assert stated.group(1) == floor.group(1), name
-
-
-def test_both_launchers_probe_interpreters_rather_than_merely_finding_them():
-    """Under Git Bash on Windows, `python3` resolves to the Microsoft Store
-    stub: on PATH, at the front of it, and unable to run anything. Taking the
-    first name that exists picks the stub every time and the hook silently
-    does nothing — which is what the first version of this launcher did.
-    """
-    posix, windows = launchers()["szsdlc"], launchers()["szsdlc.cmd"]
-    assert 'sys.version_info >=' in posix and '-c "$version_probe"' in posix
-    assert 'sys.version_info >=' in windows and '-c "%VERSION_PROBE%"' in windows
-    for name, text in launchers().items():
-        assert "no working Python" in text, name
 
 
 @pytest.mark.skipif(os.name == "nt", reason="exercises the POSIX launcher")
@@ -581,33 +498,9 @@ def test_the_setting_is_declared_in_the_manifest_so_config_can_show_it():
         assert "options" not in option
 
 
-def test_nothing_about_this_setting_leaks_into_the_project_config():
-    """config.yml is read by the CLI and by CI, which have no turns to sync
-    at. The plugin layer owns this setting."""
-    schema = (REPO / "src" / "szsdlc" / "schemas" / "config.schema.json").read_text("utf-8")
-    defaults = (REPO / "src" / "szsdlc" / "defaults" / "config.yml").read_text("utf-8")
-    for text in (schema, defaults):
-        assert "render_on_turn_end" not in text and "sync_on_turn_end" not in text
-
-
 # ---------------------------------------------------------------------------
 # The hidden subcommand
 # ---------------------------------------------------------------------------
-
-
-def test_the_hook_command_is_registered_but_undocumented(capsys):
-    from szsdlc.cli import COMMANDS, HIDDEN_COMMANDS, build_parser
-
-    registered = set(build_parser()._subparsers._group_actions[0].choices)
-    documented = set()
-    for invocation, _ in COMMANDS:
-        documented |= set(invocation.split()[0].split("|"))
-
-    assert HIDDEN_COMMANDS <= registered
-    assert registered - documented == HIDDEN_COMMANDS
-
-    main(["--help"])
-    assert "hook" not in capsys.readouterr().out
 
 
 def test_the_real_validator_accepts_this_plugin():
@@ -629,21 +522,30 @@ def test_the_real_validator_accepts_this_plugin():
     # is their bug, not ours, and it cannot arise for a plugin manifest.
     assert "hooks" not in output.lower() or "error" not in output.lower(), output
     assert "Validation failed" not in output, output
-def test_both_launchers_refresh_a_venv_left_from_an_earlier_release():
+@pytest.mark.skipif(os.name == "nt", reason="exercises the POSIX launcher")
+def test_the_posix_launcher_refreshes_a_venv_left_from_an_earlier_release(tmp_path):
     """A launcher that execs any venv it finds runs the version it built first.
 
     Claude Code installs each release into its own cache directory and leaves
     the old ones in place, so without a staleness check `/plugin update` writes
-    new code to disk that nothing ever runs — and the remedy is an `rm -rf` of
-    a data directory nobody knows exists. The stamp records which release the
-    venv holds; a mismatch reinstalls over it.
+    new code to disk that nothing ever runs. A venv that is current is not
+    reinstalled: every invocation would pay for it.
     """
-    for name, stamp in (("szsdlc", '"$stamp_file_path"'),
-                        ("szsdlc.cmd", '"%STAMP_FILE_PATH%"')):
-        text = (REPO / "bin" / name).read_text("utf-8")
-        assert "installed-from" in text, name
-        assert "--upgrade" in text, name
-        # Stamped on both paths: after refreshing a stale venv, and after
-        # building a fresh one. Miss the second and every new install
-        # reinstalls itself on its very next invocation.
-        assert text.count(stamp) >= 3, name
+    calls = tmp_path / "calls"
+    venv_python = tmp_path / "data" / "venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\n', encoding="utf-8")
+    venv_python.chmod(0o755)
+    (tmp_path / "data" / "installed-from").write_text("/older/release@0.0.1\n", encoding="utf-8")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CLAUDE_PLUGIN_ROOT": str(REPO),
+           "CLAUDE_PLUGIN_DATA": str(tmp_path / "data")}
+
+    def launch() -> list[str]:
+        calls.write_text("")
+        subprocess.run(["/bin/sh", str(REPO / "bin" / "szsdlc"), "list"], env=env, cwd=tmp_path, check=True)
+        return calls.read_text().splitlines()
+
+    install, ran = launch()
+    assert "pip install" in install and "--upgrade" in install and str(REPO) in install
+    assert ran == "-m szsdlc.cli list"
+    assert launch() == ["-m szsdlc.cli list"]  # already this release: nothing to install

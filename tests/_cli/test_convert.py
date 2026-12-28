@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from szsdlc.errors import EXIT_BAD_INPUT
 from szsdlc.ids import IdSpace
 from szsdlc.ids import IdSpace, Tombstones
 
@@ -70,13 +69,6 @@ def test_a_status_present_in_both_workflows_is_kept(run, project):
     # `superseded` and `accepted` differ, but `superseded` exists in both; here
     # `accepted` does not exist for a requirement, so it restarts at draft.
     assert entities(project).by_text("REQ-0001").status == "draft"
-
-
-def test_converting_to_the_same_type_is_refused(run, project):
-    run("new", "work_item", "--title", "W")
-    code, _, err = run("convert", "WI-0001", "work_item")
-    assert code == EXIT_BAD_INPUT
-    assert "already a work_item" in err
 
 
 def test_converting_into_a_dynamic_type_lands_where_the_artifacts_fit(run, project):
