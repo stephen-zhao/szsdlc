@@ -633,7 +633,7 @@ def _write_record(record: dict[str, dict]) -> None:
     path = _project_sdlc_stores_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     # Private: it holds the remotes' URLs.
-    atomic.write(path, json.dumps(record, indent=2, sort_keys=True).encode("utf-8"), new_mode=0o600)
+    atomic.write(path, json.dumps(record, indent=2, sort_keys=True).encode("utf-8"), mode=0o600)
 
 
 def _with_store(record: dict[str, dict], backend: Backend, asset_root: Path | None) -> dict[str, dict]:

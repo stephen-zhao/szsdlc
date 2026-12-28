@@ -324,13 +324,38 @@ def test_a_write_in_progress_is_never_sent_or_reported(configured, bare, workdir
         path.write_bytes(b"part of a save")
     assert not configured.has_unsent_changes()
 
-    (store / "note.md").write_text("sent", encoding="utf-8")
-    (store / ".gitignore").write_text(f"*{atomic.SUFFIX}\n", encoding="utf-8")
-    report = backend.sync(configured, "note")
+    # Sent alongside a real change, then again once the repository ignores the pattern.
+    for name, text in (("note.md", "sent"), (".gitignore", f"*{atomic.SUFFIX}\n")):
+        (store / name).write_text(text, encoding="utf-8")
+        report = backend.sync(configured, "note")
+        assert report.ok, report.problem
+        sent = remote_files(bare)
+        assert name in sent and not [n for n in sent if n.endswith(atomic.SUFFIX)]
+        assert all(path.exists() for path in left)
+
+
+def test_a_write_in_progress_committed_by_an_older_szsdlc_does_not_stop_syncs(configured, bare, workdir, tmp_path):
+    assert run("init") == 0
+    store = configured.project_sdlc_store_dir
+    left = store / f".top.md.1{atomic.SUFFIX}"
+    left.write_bytes(b"part of a save")
+    git("add", "--all", cwd=store)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "an older szsdlc", cwd=store)
+    git("push", "-q", "origin", "HEAD", cwd=store)
+    left.unlink()
+
+    other = tmp_path / "other"
+    git("clone", "-q", str(bare), str(other))
+    (other / "theirs.md").write_text("theirs", encoding="utf-8")
+    git("add", "--all", cwd=other)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "theirs", cwd=other)
+    git("push", "-q", cwd=other)
+
+    (store / "ours.md").write_text("ours", encoding="utf-8")
+    report = backend.sync(configured, "ours")
     assert report.ok, report.problem
     sent = remote_files(bare)
-    assert "note.md" in sent and not [name for name in sent if name.endswith(atomic.SUFFIX)]
-    assert all(path.exists() for path in left)
+    assert {"ours.md", "theirs.md"} <= set(sent) and left.name not in sent
 
 
 def test_a_command_that_writes_only_ignored_files_still_reports_them(configured, bare, workdir, capsys):

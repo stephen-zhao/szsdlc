@@ -8,6 +8,7 @@ the developer's own record.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -328,3 +329,13 @@ def test_unreadable_settings_do_not_cost_an_asset_root_its_record(nested):
     backend.prune_project_sdlc_stores()
     [x] = [s for s in backend.project_sdlc_stores() if s.project_sdlc_store_dir == x_dir]
     assert x.asset_roots == (code,)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_the_record_is_private_even_if_it_was_not(home, tmp_path, monkeypatch):
+    for name in ("one", "two"):
+        monkeypatch.chdir(asset_root(tmp_path, name))
+        assert run("init") == 0
+        assert record_path().stat().st_mode & 0o777 == 0o600
+        record_path().chmod(0o644)
+    assert len(backend.project_sdlc_stores()) == 2

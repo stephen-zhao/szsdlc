@@ -129,7 +129,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 #: A pathspec leaving out szsdlc's own writes in progress: another process may
 #: be saving while this one stages, and a killed save leaves its file behind.
-_NOT_TEMPORARY = f":(exclude,glob)**/.*{atomic.SUFFIX}"
+_TEMPORARY = f"glob)**/.*{atomic.SUFFIX}"
+_NOT_TEMPORARY = f":(exclude,{_TEMPORARY}"
 
 
 class GitError(Exception):
@@ -521,7 +522,7 @@ class GitBackend(RetiredNames):
                                timeout=LOCAL_TIMEOUT).stdout.strip()
             if dirty or ahead:
                 if dirty:
-                    self._git("add", "--all", "--", ".", _NOT_TEMPORARY, timeout=LOCAL_TIMEOUT)
+                    self._stage()
                     self._git("commit", "--quiet", "--no-verify", "-m",
                               "szsdlc: kept by refresh", identity=True, timeout=LOCAL_TIMEOUT)
                 kept = self._git("rev-parse", "--short=8", "HEAD",
@@ -591,8 +592,18 @@ class GitBackend(RetiredNames):
                               + (f" and {count - 1} more" if count > 1 else "") + ".")
             report.fix = f"git -C {shlex.quote(str(self.project_sdlc_store_dir))} check-ignore -v -- {shlex.quote(ignored[0])}"
 
-    def _commit(self, reason: str) -> None:
+    def _stage(self) -> None:
+        """Stage everything but szsdlc's writes in progress, and untrack any already committed.
+
+        An older szsdlc sharing the clone could have staged or committed one.
+        Left tracked, its removal would be hidden from `add` and stop every rebase.
+        """
+        self._git("rm", "-r", "--force", "--quiet", "--cached", "--ignore-unmatch", "--",
+                  f":({_TEMPORARY}", timeout=LOCAL_TIMEOUT)
         self._git("add", "--all", "--", ".", _NOT_TEMPORARY, timeout=LOCAL_TIMEOUT)
+
+    def _commit(self, reason: str) -> None:
+        self._stage()
         if self._git("diff", "--cached", "--quiet", check=False,
                      timeout=LOCAL_TIMEOUT).returncode == 0:
             return

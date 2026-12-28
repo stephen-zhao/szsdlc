@@ -47,6 +47,33 @@ def test_permissions_and_symlinks_survive_a_write(tmp_path):
     assert stat.S_IMODE((tmp_path / "fresh.md").stat().st_mode) == 0o640
 
 
+@POSIX
+def test_a_private_file_is_never_readable_by_others_while_it_is_saved(tmp_path, monkeypatch):
+    path = tmp_path / "a.md"
+    path.write_bytes(b"old")
+    path.chmod(0o600)
+    seen, sync = [], os.fsync
+
+    def look(handle):
+        seen.append(stat.S_IMODE(os.fstat(handle).st_mode))
+        sync(handle)
+
+    monkeypatch.setattr(atomic.os, "fsync", look)
+    atomic.write(path, b"new")
+    path.chmod(0o644)
+    atomic.write(path, b"newer", mode=0o600)
+    assert seen == [0o600, 0o600] and stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() != 0, reason="only root may give files away")
+def test_a_file_saved_by_root_keeps_its_owner(tmp_path):
+    path = tmp_path / "a.md"
+    path.write_bytes(b"old")
+    os.chown(path, 1234, 1235)
+    atomic.write(path, b"new")
+    assert (path.stat().st_uid, path.stat().st_gid) == (1234, 1235)
+
+
 def test_a_read_only_file_is_refused_not_replaced(tmp_path, monkeypatch):
     path = tmp_path / "a.md"
     path.write_bytes(b"old")
@@ -74,7 +101,7 @@ def test_windows_waits_for_a_file_another_program_has_open_then_refuses(tmp_path
 
     held[0] = 10**6
     monkeypatch.setattr(atomic, "_BUSY_FOR", 0.1)
-    with pytest.raises(Refused, match="open in another program"):
+    with pytest.raises(Refused, match="another program has it open"):
         atomic.write(path, b"newer")
     assert path.read_bytes() == b"new" and names(tmp_path) == ["a.md"]
 
