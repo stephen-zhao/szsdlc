@@ -7,6 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import atomic
 from .. import config as config_module
 from ..errors import BadInput, ConfigError
 from ._paths import relative
@@ -162,7 +163,7 @@ def init(params: InitParams, where: str | None) -> InitResult:
         )
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_bytes(STARTER_CONFIG.format(name=params.name or root.name).encode("utf-8"))
+    atomic.write(config_path, STARTER_CONFIG.format(name=params.name or root.name).encode("utf-8"))
     # Recorded now, before anything reads the project: a store is recorded
     # once it holds a real project (WI-0067), and from inside it the record
     # is what finds it.

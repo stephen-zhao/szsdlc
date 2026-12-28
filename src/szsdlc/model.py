@@ -32,7 +32,7 @@ from typing import Any, Iterator
 
 from jsonschema import Draft202012Validator
 
-from . import frontmatter, sections
+from . import atomic, frontmatter, sections
 from .config import Config, EntityType
 from .errors import InternalError
 from .ids import EntityId, IdSpace
@@ -258,11 +258,11 @@ class Entity:
         return path.read_bytes().decode("utf-8", errors="replace")
 
     def artifact_files(self) -> list[Path]:
-        """Every file in the entity's directory except its own entity.md."""
+        """Every file in the entity's directory except its own entity.md and writes in progress."""
         if self.home is None or not self.home.is_dir():
             return []
         return sorted(p for p in self.home.iterdir()
-                      if p.is_file() and p.name != self.config.entity_filename)
+                      if p.name != self.config.entity_filename and not atomic.is_temporary(p) and p.is_file())
 
     @property
     def progress(self) -> Progress | None:
@@ -350,7 +350,7 @@ class Entity:
         if self.layout == "section":
             self._save_section()
             return
-        self.path.write_bytes(self.render().encode("utf-8"))
+        atomic.write(self.path, self.render().encode("utf-8"))
 
     def _save_section(self) -> None:
         text = sections.read(self.path)

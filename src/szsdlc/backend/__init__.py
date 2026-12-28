@@ -78,7 +78,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 import time
 import warnings
 from collections.abc import Callable, Iterator
@@ -87,6 +86,7 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit, urlunsplit
 from typing import Any, ClassVar, Protocol
 
+from .. import atomic
 from .. import settings as settings_module
 from ..errors import ConfigError
 from ..settings import Setting
@@ -632,15 +632,8 @@ def _write_record(record: dict[str, dict]) -> None:
     """Replace the record atomically; the caller holds the lock."""
     path = _project_sdlc_stores_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".project_sdlc_stores-", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(json.dumps(record, indent=2, sort_keys=True))
-        os.replace(temporary, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temporary)
-        raise
+    # Private: it holds the remotes' URLs.
+    atomic.write(path, json.dumps(record, indent=2, sort_keys=True).encode("utf-8"), new_mode=0o600)
 
 
 def _with_store(record: dict[str, dict], backend: Backend, asset_root: Path | None) -> dict[str, dict]:

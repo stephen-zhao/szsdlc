@@ -44,6 +44,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import atomic
+
 #: A level-2 ATX heading. The level is fixed rather than configurable: a
 #: delimiter that varies per project is a delimiter that has to be discovered
 #: before a file can be read.
@@ -146,7 +148,7 @@ def read(path: Path) -> str:
 def write(path: Path, text: str) -> None:
     """Bytes, not text: line endings are part of what stays untouched."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(text.encode("utf-8"))
+    atomic.write(path, text.encode("utf-8"))
 
 
 def _rebuild(preamble: str, sections: list[Section]) -> str:

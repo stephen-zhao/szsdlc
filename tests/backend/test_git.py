@@ -10,7 +10,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
-from szsdlc import backend, hooks
+from szsdlc import atomic, backend, hooks
 from szsdlc.errors import ConfigError
 
 from .conftest import DIR, GIT, add_idea, git, push_from_other, last_commit, remote_files, run, write_settings
@@ -312,6 +312,25 @@ def test_ignored_project_files_are_reported_not_dropped_silently(configured, bar
     assert not report.ok and "secret-notes/" in report.problem and "ignored" in report.problem
     assert report.outgoing  # everything else still went out
     assert "secret-notes/a.md" not in remote_files(bare)
+
+
+def test_a_write_in_progress_is_never_sent_or_reported(configured, bare, workdir):
+    assert run("init") == 0
+    assert run("new", "work_item", "--title", "a thing") == 0
+    store = configured.project_sdlc_store_dir
+    left = [next((store / "work-items").iterdir()) / f".entity.md.1{atomic.SUFFIX}",
+            store / f".top.md.1{atomic.SUFFIX}"]
+    for path in left:
+        path.write_bytes(b"part of a save")
+    assert not configured.has_unsent_changes()
+
+    (store / "note.md").write_text("sent", encoding="utf-8")
+    (store / ".gitignore").write_text(f"*{atomic.SUFFIX}\n", encoding="utf-8")
+    report = backend.sync(configured, "note")
+    assert report.ok, report.problem
+    sent = remote_files(bare)
+    assert "note.md" in sent and not [name for name in sent if name.endswith(atomic.SUFFIX)]
+    assert all(path.exists() for path in left)
 
 
 def test_a_command_that_writes_only_ignored_files_still_reports_them(configured, bare, workdir, capsys):
