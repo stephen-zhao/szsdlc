@@ -339,3 +339,68 @@ def test_the_record_is_private_even_if_it_was_not(home, tmp_path, monkeypatch):
         assert record_path().stat().st_mode & 0o777 == 0o600
         record_path().chmod(0o644)
     assert len(backend.project_sdlc_stores()) == 2
+
+
+# -- the config folder reached through a symlink (WI-0118) -------------------------
+@pytest.fixture
+def linked_clone(tmp_path, remote, monkeypatch) -> tuple[Path, Path, Path]:
+    """An app using git, with `~/.claude` a symlink: `(app, its clone as spelt, its clone's real path)`."""
+    real = tmp_path / "dotfiles" / "claude"
+    real.mkdir(parents=True)
+    spelt = tmp_path / "dot-claude"
+    spelt.symlink_to(real)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(spelt))
+    app = app_using_git(tmp_path, "app", monkeypatch, {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(remote)})
+    clone = store_dir_of(app)
+    return app, spelt / clone.resolve().relative_to(real), clone.resolve()
+
+
+def as_recorded_before(app: Path, spelt: Path, real: Path):
+    """What szsdlc 0.2.37 left: the clone as spelt, and again as a `workdir` project by its real path."""
+    def change(data):
+        [entry] = data["project_sdlc_stores"].values()
+        data["project_sdlc_stores"] = {
+            str(spelt): {**entry, "dir": str(spelt), "asset_roots": [str(app)]},
+            str(real): {"asset_roots": [str(real)], "dir": str(real), "backend_type": "workdir", "backend_state": {}}}
+        data["asset_roots"] = {str(app): str(spelt), str(real): str(real)}
+    return change
+
+
+@pytest.mark.parametrize("already_duplicated", [False, True], ids=["new record", "record with the duplicate"])
+def test_a_command_in_a_clone_reached_through_a_symlink_is_sent(linked_clone, remote, monkeypatch, already_duplicated):
+    app, spelt, real = linked_clone
+    if already_duplicated:
+        edit_record(as_recorded_before(app, spelt, real))
+    for path in (spelt, real):
+        assert backend.locate(path).type == "git"
+        before = commits(remote)
+        monkeypatch.chdir(path)
+        assert run("capture", "from inside the clone") == 0
+        assert commits(remote) == before + 1
+    [store] = backend.project_sdlc_stores()
+    assert (store.backend_type, store.project_sdlc_store_dir, store.asset_roots) == ("git", real, (app,))
+
+
+@pytest.mark.parametrize("command", [("list",), ("backend", "prune")], ids=" ".join)
+def test_a_duplicate_already_recorded_is_saved_merged(linked_clone, monkeypatch, command):
+    app, spelt, real = linked_clone
+    edit_record(as_recorded_before(app, spelt, real))
+    monkeypatch.chdir(app)
+    assert run(*command) == 0
+    saved = record()
+    assert list(saved["project_sdlc_stores"]) == [str(real)]
+    assert saved["asset_roots"] == {str(app): str(real)}
+
+
+def test_merging_keeps_every_asset_root_of_both_entries(linked_clone, tmp_path):
+    app, spelt, real = linked_clone
+    other = asset_root(tmp_path, "other")
+
+    def change(data):
+        as_recorded_before(app, spelt, real)(data)
+        data["project_sdlc_stores"][str(real)]["asset_roots"].append(str(other))
+        data["asset_roots"][str(other)] = str(real)
+    edit_record(change)
+    [store] = backend.project_sdlc_stores()
+    assert store.asset_roots == (app, other)
+    assert backend.project_sdlc_store_for(other).type == "git"

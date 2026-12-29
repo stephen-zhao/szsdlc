@@ -563,6 +563,13 @@ szsdlc records every project it runs on, whatever its sdlc backend type, in
 
 - **One entry per project sdlc store,** keyed by its project sdlc root, so two
   projects in subdirectories of one clone have two entries with the same `dir`.
+- **Every path is the real one,** through no symlink and no Windows short name
+  (`RUNNER~1`), and a path is looked up by its real path too: a process's
+  working directory is always reported that way, however `~/.claude` or the
+  project was reached. Entries an older szsdlc recorded for one store under two
+  spellings are merged when read, and saved merged by the next command that
+  records its store or by `szsdlc backend prune`; one with a `git` or `dir`
+  backend wins over a `workdir` one.
 - **Asset roots both ways:** a store lists every asset root that has used it,
   and each asset root links to exactly one project sdlc root. The two are
   always written together, under one lock, in one atomic replace; an asset root
