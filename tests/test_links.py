@@ -64,8 +64,9 @@ def test_a_command_that_would_write_through_a_link_out_is_refused_and_changes_no
         root, outside, linked, name, params):
     path = next(iter(root.glob(linked)), root / linked)
     link_out(path, outside)
-    if name == "render":  # something to redraw
+    if name == "render":  # the linked view is out of date, and so is one drawn before it
         ops.call("set", {"ref": "WI-0002", "assignments": ["title=Renamed"]}, str(root))
+        (root / "views" / "inbox.md").unlink()
     before = contents(root), contents(outside)
 
     with pytest.raises(Refused, match="not one of the project's files"):
@@ -94,6 +95,33 @@ def test_a_link_into_the_repositorys_git_directory_is_refused(root):
     with pytest.raises(Refused):
         ops.call("render", {}, str(root))
     assert config.read_text(encoding="utf-8") == "[core]\n"
+
+
+def test_a_drop_is_refused_whole_when_the_journal_is_a_link_out(root, outside):
+    link_out(next(root.glob("work-items/WI-0001-*")) / "journal.md", outside)
+    before = contents(root), contents(outside)
+    with pytest.raises(Refused):
+        ops.call("drop", {"ref": "WI-0001", "reason": "why"}, str(root))
+    assert (contents(root), contents(outside)) == before
+
+
+def test_init_refuses_a_link_out_before_it_makes_anything(tmp_path, outside):
+    root = tmp_path / "new"
+    root.mkdir()
+    (root / "views").symlink_to(outside)
+    with pytest.raises(Refused, match="not one of the project's files"):
+        ops.call("init", {}, str(root))
+    assert [p.name for p in root.iterdir()] == ["views"] and not contents(outside)
+
+
+def test_a_git_directory_that_is_itself_a_link_is_still_refused(root):
+    (root / "metadata").mkdir()
+    (root / ".git").symlink_to("metadata")
+    (root / "views" / "board.md").unlink()
+    (root / "views" / "board.md").symlink_to("../.git/config")
+    with pytest.raises(Refused):
+        ops.call("render", {}, str(root))
+    assert not contents(root / "metadata")
 
 
 def test_a_link_that_stays_inside_is_written_through(root):

@@ -40,7 +40,7 @@ def is_outside(path: Path, root: Path) -> bool:
     """Whether writing to `path` would land outside `root`, or in its `.git`, once links are followed."""
     target = Path(os.path.realpath(path))
     base = Path(os.path.realpath(root))
-    if not target.is_relative_to(base):
+    if not target.is_relative_to(base) or target.is_relative_to(os.path.realpath(base / ".git")):
         return True
     return any(part.lower() == ".git" for part in target.relative_to(base).parts)
 

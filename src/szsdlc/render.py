@@ -395,6 +395,8 @@ def render(config: Config, store: EntityStore, graph: Graph,
         items = [item for item in items
                  if not atomic.is_outside(item.path, item.root) and not item.has_been_hand_edited()]
     changed = compare(items)
+    for item in changed:  # all of them first, so a refusal leaves no view half a render ahead
+        atomic.check_inside(item.path, item.root)
     for item in changed:
         item.write()
     return changed

@@ -628,11 +628,6 @@ def relayout(config: Config, ids: IdSpace, entity: Entity, layout: str) -> Entit
     moved = Entity(entity.id, entity.type, config, path, document, home, layout)
     moved.save()
 
-    carried = entity.artifact_files() if entity.home is not None else []
-    if carried and home is not None:
-        for artifact in carried:
-            shutil.copy2(artifact, home / artifact.name)
-
     entity.delete()
     return moved
 
