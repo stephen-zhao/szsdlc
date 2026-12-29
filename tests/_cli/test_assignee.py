@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shlex
 
 import pytest
 
@@ -144,6 +145,14 @@ def test_a_person_at_a_terminal_acts_as_their_git_user(run, ready, project, monk
     monkeypatch.setattr(cli, "_git", lambda *args: "Sam Person")
     assert run("assignee", "set", "WI-0001")[0] == 0
     assert held(project)["assignee"] == "Sam Person"
+
+
+def test_a_suggested_rerun_keeps_the_name_whatever_is_in_it(run, ready):
+    name = 'Sam "$HOME" Person'
+    run("assignee", "set", "WI-0001", "--who", "ana")
+    _, _, err = run("assignee", "clear", "WI-0001", "--who", name)
+    fix = next(line for line in err.splitlines() if line.startswith("Fix: "))
+    assert shlex.split(fix)[2:7] == ["assignee", "clear", "WI-0001", "--who", name]
 
 
 def test_a_type_that_declares_no_assignee_is_refused(run, project):

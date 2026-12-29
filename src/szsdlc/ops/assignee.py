@@ -28,6 +28,7 @@ so it is replaced by the latest and the take is refused, naming the holder.
 from __future__ import annotations
 
 import datetime as dt
+import shlex
 from dataclasses import dataclass
 from typing import Any
 
@@ -267,7 +268,7 @@ def _lost_the_race(project: Project, ref: str, who: str, problem: str | None) ->
     # Nobody else holds it: the send failed for another reason, and the
     # refresh withdrew ours, so the store is consistent and a retry is safe.
     return Refused(f"assignee: {ref} could not be sent, so it was not assigned: {problem}",
-                   fix=f'szsdlc assignee set {ref} --who "{who}"')
+                   fix=f'szsdlc assignee set {ref} --who {shlex.quote(who)}')
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +349,7 @@ def assignee_clear(params: AssigneeClearParams, project: Project) -> AssigneeRes
     reason = " ".join((params.reason or "").split())
     if params.reason is not None and not params.force:
         raise BadInput("assignee clear: --reason explains --force, and there is no --force.",
-                       fix=f'szsdlc assignee clear {ref} --who "{who}"')
+                       fix=f'szsdlc assignee clear {ref} --who {shlex.quote(who)}')
     # Decide on who holds it now, not on what this clone last saw.
     project = _take_in(project, ref)
     entity = project.entity(ref)
@@ -362,14 +363,14 @@ def assignee_clear(params: AssigneeClearParams, project: Project) -> AssigneeRes
         if not params.force:
             raise Refused(
                 f"{ref}: assigned to {current}, not {who}.",
-                fix=f'szsdlc assignee clear {ref} --who "{who}" --force --reason "why"',
+                fix=f'szsdlc assignee clear {ref} --who {shlex.quote(who)} --force --reason "why"',
                 see="taking over someone's item is a person's decision",
             )
         if not reason:
             raise BadInput(
                 f"{ref}: clearing someone else's assignment needs a reason, so "
                 f"the takeover is legible later.",
-                fix=f'szsdlc assignee clear {ref} --who "{who}" --force --reason "why"',
+                fix=f'szsdlc assignee clear {ref} --who {shlex.quote(who)} --force --reason "why"',
             )
 
     _unset_all(entity)
