@@ -49,6 +49,8 @@ class Rendered:
 
     name: str
     path: Path
+    #: The project it is written into.
+    root: Path
     body: str
 
     @property
@@ -83,8 +85,7 @@ class Rendered:
         return hand_edited(read_generated(self.path))
 
     def write(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        atomic.write(self.path, self.content.encode("utf-8"))
+        atomic.write(self.path, self.content.encode("utf-8"), root=self.root)
 
 
 def normalize_newlines(text: str) -> str:
@@ -237,7 +238,7 @@ class Renderer:
     def view(self, name: str) -> Rendered:
         spec = self.config.views[name]
         body = self._render(spec.template, view=spec, name=name)
-        return Rendered(name=name, path=self.config.view_path(name), body=body)
+        return Rendered(name=name, path=self.config.view_path(name), root=self.config.root, body=body)
 
     def record(self, name: str) -> Rendered:
         """A project-defined dataset rendered through its own template.
@@ -290,7 +291,7 @@ class Renderer:
                 )
 
         body = self._render(spec.template, record=spec, name=name, data=data)
-        return Rendered(name=name, path=self.config.record_path(name), body=body)
+        return Rendered(name=name, path=self.config.record_path(name), root=self.config.root, body=body)
 
     def all(self) -> list[Rendered]:
         """Everything generated, skipping records that cannot be built.
@@ -389,7 +390,10 @@ def render(config: Config, store: EntityStore, graph: Graph,
     renderer = Renderer(config, store, graph, roadmaps)
     items = renderer.all()
     if should_keep_hand_edited:
-        items = [item for item in items if not item.has_been_hand_edited()]
+        # Nor one that is a link out of the project: `render` refuses it and
+        # `validate` names it, but the other views are still drawn (WI-0110).
+        items = [item for item in items
+                 if not atomic.is_outside(item.path, item.root) and not item.has_been_hand_edited()]
     changed = compare(items)
     for item in changed:
         item.write()

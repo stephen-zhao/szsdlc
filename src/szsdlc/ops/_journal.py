@@ -43,8 +43,7 @@ def append_journal(entity: Entity, message: str) -> None:
     existing = path.read_bytes().decode("utf-8") if path.is_file() else ""
     if existing and not existing.endswith("\n"):
         existing += "\n"
-    path.parent.mkdir(parents=True, exist_ok=True)  # the journal may be named in a subfolder
-    atomic.write(path, (existing + body).encode("utf-8"))
+    atomic.write(path, (existing + body).encode("utf-8"), root=entity.config.root)
 
 
 #: `drop`'s journal line. Written and read here only, so the two cannot drift.

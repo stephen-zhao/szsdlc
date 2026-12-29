@@ -162,8 +162,7 @@ def init(params: InitParams, where: str | None) -> InitResult:
             fix="szsdlc context",
         )
 
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic.write(config_path, STARTER_CONFIG.format(name=params.name or root.name).encode("utf-8"))
+    atomic.write(config_path, STARTER_CONFIG.format(name=params.name or root.name).encode("utf-8"), root=root)
     # Recorded now, before anything reads the project: a store is recorded
     # once it holds a real project (WI-0067), and from inside it the record
     # is what finds it.
@@ -176,11 +175,11 @@ def init(params: InitParams, where: str | None) -> InitResult:
     created = [config_path]
     for entity_type in config.entity_types.values():
         directory = config.dir_for(entity_type)
-        directory.mkdir(parents=True, exist_ok=True)
+        atomic.directory(directory, root)
         created.append(directory)
     for directory in (config.roadmaps_dir, config.views_dir, config.records_dir,
                       config.standards_dir, config.templates_dir):
-        directory.mkdir(parents=True, exist_ok=True)
+        atomic.directory(directory, root)
         created.append(directory)
     for name in config.roadmaps:
         roadmap = Roadmap.load(config, name)

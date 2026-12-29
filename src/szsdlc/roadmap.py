@@ -97,6 +97,8 @@ class Roadmap:
 
     spec: RoadmapSpec
     path: Path
+    #: The project it belongs to.
+    root: Path
     buckets: dict[str, list[str]] = field(default_factory=dict)
     #: Horizons in the file that config no longer declares. Preserved rather
     #: than dropped: rewriting the file must never silently discard work.
@@ -111,7 +113,7 @@ class Roadmap:
     def load(cls, config: Config, name: str) -> Roadmap:
         spec = config.roadmaps[name]
         path = config.roadmap_path(name)
-        roadmap = cls(spec=spec, path=path,
+        roadmap = cls(spec=spec, path=path, root=config.root,
                       buckets={h: [] for h in spec.horizons})
 
         if not path.is_file():
@@ -274,8 +276,7 @@ class Roadmap:
 
     def save(self) -> None:
         self._writable()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        atomic.write(self.path, self.render().encode("utf-8"))
+        atomic.write(self.path, self.render().encode("utf-8"), root=self.root)
 
 
 def _render_bucket(horizon: str, entries: list[str]) -> str:

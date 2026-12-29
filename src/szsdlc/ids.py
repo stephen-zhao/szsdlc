@@ -144,13 +144,13 @@ class Tombstones:
     def save(self) -> None:
         if self.path is None:
             raise InternalError("Tombstones.save() without a path")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         body = "".join(f"{old}: {new}\n" for old, new in sorted(self.mapping.items()))
         header = (
             "# Ids that moved. Written only by `szsdlc convert`.\n"
             "# Old references keep resolving, and a retired id is never reissued.\n"
         )
-        atomic.write(self.path, (header + body).encode("utf-8"))
+        # `load` put it there: the project's root, its `.szsdlc`, the file.
+        atomic.write(self.path, (header + body).encode("utf-8"), root=self.path.parent.parent)
 
 
 class IdSpace:

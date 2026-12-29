@@ -23,7 +23,7 @@ def names(directory) -> list[str]:
 def test_a_file_is_created_and_replaced_with_exactly_the_bytes_given(tmp_path):
     path = tmp_path / "a.md"
     for data in (b"one\r\ntwo\n", b""):
-        atomic.write(path, data)
+        atomic.write(path, data, root=tmp_path)
         assert path.read_bytes() == data
     assert names(tmp_path) == ["a.md"]
 
@@ -35,13 +35,13 @@ def test_permissions_and_symlinks_survive_a_write(tmp_path):
     real.chmod(0o640)
     link = tmp_path / "link.md"
     link.symlink_to("real.md")
-    atomic.write(link, b"new")
+    atomic.write(link, b"new", root=tmp_path)
     assert link.is_symlink() and real.read_bytes() == b"new"
     assert stat.S_IMODE(real.stat().st_mode) == 0o640
 
     umask = os.umask(0o027)
     try:
-        atomic.write(tmp_path / "fresh.md", b"x")
+        atomic.write(tmp_path / "fresh.md", b"x", root=tmp_path)
     finally:
         os.umask(umask)
     assert stat.S_IMODE((tmp_path / "fresh.md").stat().st_mode) == 0o640
@@ -59,9 +59,9 @@ def test_a_private_file_is_never_readable_by_others_while_it_is_saved(tmp_path, 
         sync(handle)
 
     monkeypatch.setattr(atomic.os, "fsync", look)
-    atomic.write(path, b"new")
+    atomic.write(path, b"new", root=tmp_path)
     path.chmod(0o644)
-    atomic.write(path, b"newer", mode=0o600)
+    atomic.write(path, b"newer", root=tmp_path, mode=0o600)
     assert seen == [0o600, 0o600] and stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
@@ -70,7 +70,7 @@ def test_a_file_saved_by_root_keeps_its_owner(tmp_path):
     path = tmp_path / "a.md"
     path.write_bytes(b"old")
     os.chown(path, 1234, 1235)
-    atomic.write(path, b"new")
+    atomic.write(path, b"new", root=tmp_path)
     assert (path.stat().st_uid, path.stat().st_gid) == (1234, 1235)
 
 
@@ -79,7 +79,7 @@ def test_a_read_only_file_is_refused_not_replaced(tmp_path, monkeypatch):
     path.write_bytes(b"old")
     monkeypatch.setattr(os, "access", lambda *_: False)  # root may write anything, so chmod would not do
     with pytest.raises(PermissionError):
-        atomic.write(path, b"new")
+        atomic.write(path, b"new", root=tmp_path)
     assert path.read_bytes() == b"old" and names(tmp_path) == ["a.md"]
 
 
@@ -96,13 +96,13 @@ def test_windows_waits_for_a_file_another_program_has_open_then_refuses(tmp_path
 
     monkeypatch.setattr(atomic.os, "replace", busy)
     monkeypatch.setattr(atomic, "_waits_for_readers", lambda: True)
-    atomic.write(path, b"new")
+    atomic.write(path, b"new", root=tmp_path)
     assert path.read_bytes() == b"new"
 
     held[0] = 10**6
     monkeypatch.setattr(atomic, "_BUSY_FOR", 0.1)
     with pytest.raises(Refused, match="another program has it open"):
-        atomic.write(path, b"newer")
+        atomic.write(path, b"newer", root=tmp_path)
     assert path.read_bytes() == b"new" and names(tmp_path) == ["a.md"]
 
 
@@ -114,7 +114,7 @@ def test_what_a_killed_write_left_is_removed_once_it_cannot_be_in_use(tmp_path):
     long_ago = time.time() - 7200
     os.utime(left, (long_ago, long_ago))
     os.utime(other, (long_ago, long_ago))
-    atomic.write(path, b"new")
+    atomic.write(path, b"new", root=tmp_path)
     assert names(tmp_path) == sorted(["a.md", running.name, other.name])
 
 

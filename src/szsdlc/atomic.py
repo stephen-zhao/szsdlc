@@ -36,23 +36,57 @@ def is_temporary(path: Path) -> bool:
     return path.name.startswith(".") and path.name.endswith(SUFFIX)
 
 
-def write(path: Path, data: bytes, *, mode: int | None = None) -> None:
+def is_outside(path: Path, root: Path) -> bool:
+    """Whether writing to `path` would land outside `root`, or in its `.git`, once links are followed."""
+    target = Path(os.path.realpath(path))
+    base = Path(os.path.realpath(root))
+    if not target.is_relative_to(base):
+        return True
+    return any(part.lower() == ".git" for part in target.relative_to(base).parts)
+
+
+def check_inside(path: Path, root: Path) -> None:
+    """Refuse a `path` that leads out of the project.
+
+    A repository can carry symlinks, so a project someone else wrote could
+    otherwise have szsdlc write to any file of whoever opens it (WI-0110).
+    """
+    if is_outside(path, root):
+        target = os.path.realpath(path)
+        led = "" if str(path) == target else f", where {path} leads"
+        raise Refused(f"szsdlc will not write to {target}{led}: it is not one of the project's files.",
+                      fix="szsdlc validate, then remove the link it names")
+
+
+def directory(path: Path, root: Path) -> None:
+    """Make a project directory, and those above it, unless it leads out of the project."""
+    check_inside(path, root)
+    path.mkdir(parents=True, exist_ok=True)
+
+
+def write(path: Path, data: bytes, *, root: Path | None, mode: int | None = None) -> None:
     """Replace `path` with `data`, or leave it exactly as it was.
 
     The file keeps its permissions and, where this process may set them, its
     owner and group. A symlink stays one: the file it names is replaced.
 
     Args:
-        path: The file to replace; its directory must exist.
+        path: The file to replace. Its directory is made if it is missing.
         data: Its whole new content.
+        root: The project sdlc root, which the file must be in. None for a
+            file that belongs to no project.
         mode: Permissions to give the file whatever it had. By default it keeps
             its own, and a new file gets the usual ones.
 
     Raises:
-        Refused: another process kept the file open (Windows only).
+        Refused: the file is outside `root`, or another process kept it open
+            (Windows only).
         OSError: the file or its directory cannot be written.
     """
+    if root is not None:
+        check_inside(path, root)
     target = Path(os.path.realpath(path))
+    target.parent.mkdir(parents=True, exist_ok=True)
     try:
         old = target.stat()
     except FileNotFoundError:

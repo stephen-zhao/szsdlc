@@ -47,6 +47,11 @@ file name such as `journal.md`. A name that leads out of it (`../notes.md`, an
 absolute path) is refused in the config. A link that leads out is neither read
 nor written, and `validate` reports it.
 
+The same goes for everything szsdlc writes: a folder or file of the project may
+be a link to somewhere else inside it, but a command that would write through a
+link out of the project, or into its `.git`, is refused, and `validate` names
+the link. A linked view is left alone and the others are still drawn.
+
 A section is *a whole entity document* — the same frontmatter and body the
 other two layouts store — with a heading above it carrying the name its
 filename would have carried. A heading delimits an entry only if it parses as

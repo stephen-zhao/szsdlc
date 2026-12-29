@@ -563,7 +563,7 @@ def test_a_fault_in_a_bundled_template_is_still_a_framework_bug(project, capsys,
 
 def test_a_body_carrying_carriage_returns_is_written_and_hashed_as_lf(tmp_path):
     """A data value with \r must not make a file szsdlc just wrote read as edited."""
-    item = R.Rendered(name="x", path=tmp_path / "x.md", body="a\r\nb\rc\n")
+    item = R.Rendered(name="x", path=tmp_path / "x.md", root=tmp_path, body="a\r\nb\rc\n")
     assert "\r" not in item.content
     item.write()
     assert item.matches_disk() and not item.has_been_hand_edited()

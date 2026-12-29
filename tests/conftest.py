@@ -138,7 +138,7 @@ def _writer(project):
             heading = sections.heading_for(entity_id.text,
                                            slug.replace("-", " ") if slug else None)
             sections.write(path, sections.upsert(sections.read(path), names,
-                                                 entity_id.text, heading, text))
+                                                 entity_id.text, heading, text), project.root)
             return path
 
         path = project.dir_for(entity_type) / f"{name}.md"
