@@ -193,8 +193,10 @@ The word is Jira's; the rule is stricter. An assignee is a **lock**, not a
 label: `set` is refused while someone else holds the item and is still heard
 from, so two agents working one roadmap never both start the same thing.
 
-- **Who and where.** `--who` defaults to `$SZSDLC_AGENT`, then git's
-  `user.name`; an agent passes its session id. `--session` defaults to
+- **Who and where.** `--who` defaults to `$SZSDLC_AGENT`, then, for a person
+  at a terminal, git's `user.name`. An agent must name itself: every agent on
+  a machine shares that `user.name`, so inside a Claude Code turn `set` and
+  `clear` are refused without a name. `--session` defaults to
   `$SZSDLC_SESSION`; `--worktree` and `--branch` to the working directory's.
 - **Heartbeat and staleness.** The holder's own `set` again is a heartbeat,
   and silent. An assignment with no heartbeat for
