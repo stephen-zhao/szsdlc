@@ -348,7 +348,7 @@ def linked_clone(tmp_path, remote, monkeypatch) -> tuple[Path, Path, Path]:
     real = tmp_path / "dotfiles" / "claude"
     real.mkdir(parents=True)
     spelt = tmp_path / "dot-claude"
-    spelt.symlink_to(real)
+    spelt.symlink_to(real, target_is_directory=True)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(spelt))
     app = app_using_git(tmp_path, "app", monkeypatch, {"SZSDLC_BACKEND": "git", f"{GIT}URL": str(remote)})
     clone = store_dir_of(app)
@@ -404,3 +404,38 @@ def test_merging_keeps_every_asset_root_of_both_entries(linked_clone, tmp_path):
     [store] = backend.project_sdlc_stores()
     assert store.asset_roots == (app, other)
     assert backend.project_sdlc_store_for(other).type == "git"
+
+
+def test_a_link_pointed_at_another_project_since_does_not_hand_it_the_old_store(linked_clone, tmp_path, monkeypatch):
+    app, spelt, real = linked_clone
+    alias = tmp_path / "alias"
+
+    def spell_through_alias(data):  # as recorded while the alias led to the clone
+        as_recorded_before(app, alias, real)(data)
+        del data["project_sdlc_stores"][str(real)], data["asset_roots"][str(real)]
+    edit_record(spell_through_alias)
+    alias.symlink_to(real, target_is_directory=True)
+    assert backend.project_sdlc_store_for(real).type == "git"
+    alias.unlink()
+    unrelated = asset_root(tmp_path, "unrelated")
+    alias.symlink_to(unrelated, target_is_directory=True)
+    monkeypatch.chdir(unrelated)
+    assert run("init") == 0
+    assert backend.project_sdlc_store_for(unrelated).type == "workdir"
+    assert run("backend", "prune") == 0
+    assert backend.project_sdlc_store_for(unrelated).type == "workdir"
+
+
+def test_an_asset_root_linked_under_two_spellings_belongs_to_one_store(linked_clone, tmp_path):
+    app, _, real = linked_clone
+    alias, old = tmp_path / "alias", asset_root(tmp_path, "old-store")
+    alias.symlink_to(app, target_is_directory=True)
+
+    def link_alias_elsewhere(data):
+        data["project_sdlc_stores"][str(old)] = {"asset_roots": [str(alias)], "dir": str(old),
+                                                 "backend_type": "dir", "backend_state": {}}
+        data["asset_roots"][str(alias)] = str(old)
+    edit_record(link_alias_elsewhere)
+    assert {s.project_sdlc_root: s.asset_roots for s in backend.project_sdlc_stores()} == {real: (app,), old: ()}
+    assert backend.project_sdlc_store_for(app).project_sdlc_root == real
+    assert backend.stale_project_sdlc_stores() == []

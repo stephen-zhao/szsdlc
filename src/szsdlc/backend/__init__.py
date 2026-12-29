@@ -197,6 +197,10 @@ class Backend(Protocol):
     # raises ConfigError for one it recognises and refuses. A backend without
     # it never claims a location. See `from_location` below.
 
+    # Optional: `is_here(self) -> bool`, whether the project sdlc store dir
+    # still holds this store, asked without the network when a recorded path
+    # leads through a symlink. A backend without it is taken to be there.
+
     @classmethod
     def restore(cls, store: Path, state: dict[str, Any]) -> Backend:
         """Rebuild from :meth:`state`, for a project sdlc store dir found on disk."""
@@ -553,6 +557,21 @@ def _real(path: Path | str) -> str:
         return os.path.abspath(path)
 
 
+def _place(root: str, entry: dict) -> tuple[str, str]:
+    """The real project sdlc root and dir of a recorded entry, or both as spelt when its store is not there.
+
+    A symlink can be pointed at another project after the entry was recorded.
+    Made real, the entry would then claim that project; as spelt, it claims
+    nothing but the link.
+    """
+    store_dir = entry["dir"] or root
+    if (_real(root), _real(store_dir)) != (root, store_dir):
+        backend = _restore(root, {**entry, "dir": store_dir})
+        if backend is not None and not getattr(backend, "is_here", lambda: True)():
+            return root, store_dir
+    return _real(root), _real(store_dir)
+
+
 def _with_real_paths(record: dict[str, dict]) -> dict[str, dict]:
     """`record` with every path real, and the entries that are then one place merged.
 
@@ -560,32 +579,38 @@ def _with_real_paths(record: dict[str, dict]) -> dict[str, dict]:
     reached through a symlink recorded it again as a `workdir` project. An
     entry with another backend wins over that one, whose asset roots inside
     the clone go with it: listed, they would have the clone served by
-    `workdir` again.
+    `workdir` again. Between equals, the one recorded by its real path wins.
     """
+    places = {root: _place(root, entry) for root, entry in record["project_sdlc_stores"].items()}
+
     def rank(item: tuple[str, dict]) -> tuple[bool, bool, str]:
         root, entry = item
-        return entry["backend_type"] == WORKDIR, root != _real(root), root
+        return entry["backend_type"] == WORKDIR, root != places[root][0], root
 
     stores: dict[str, dict] = {}
     dropped: set[tuple[str, str]] = set()
     for root, entry in sorted(record["project_sdlc_stores"].items(), key=rank):
-        real_root = _real(root)
+        place, store_dir = places[root]
         assets = {_real(asset) for asset in entry["asset_roots"]}
-        kept = stores.get(real_root)
+        kept = stores.get(place)
         if kept is None:
-            stores[real_root] = {**entry, "dir": _real(entry["dir"] or root), "asset_roots": sorted(assets)}
+            stores[place] = {**entry, "dir": store_dir, "asset_roots": sorted(assets)}
             continue
         if entry["backend_type"] == WORKDIR and kept["backend_type"] != WORKDIR:
-            store_dir = Path(kept["dir"])
-            inside = {asset for asset in assets if store_dir in (Path(asset), *Path(asset).parents)}
-            dropped |= {(asset, real_root) for asset in inside - set(kept["asset_roots"])}
+            clone = Path(kept["dir"])
+            inside = {asset for asset in assets if clone in (Path(asset), *Path(asset).parents)}
+            dropped |= {(asset, place) for asset in inside - set(kept["asset_roots"])}
             assets -= inside
         kept["asset_roots"] = sorted(assets | set(kept["asset_roots"]))
     links: dict[str, str] = {}
     for asset, root in sorted(record["asset_roots"].items(), key=lambda link: link[0] != _real(link[0])):
-        link = (_real(asset), _real(root))
-        if link not in dropped:
-            links.setdefault(*link)
+        real_asset, place = _real(asset), places[root][0] if root in places else _real(root)
+        if (real_asset, place) in dropped:
+            continue
+        if links.setdefault(real_asset, place) != place and place in stores:
+            # One asset root, linked under two spellings to two stores: it
+            # leaves the list of the one it is no longer linked to.
+            stores[place]["asset_roots"] = [a for a in stores[place]["asset_roots"] if a != real_asset]
     return {"project_sdlc_stores": stores, "asset_roots": links}
 
 
