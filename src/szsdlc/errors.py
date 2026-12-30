@@ -28,6 +28,8 @@ EXIT_BAD_INPUT = 2
 EXIT_REFUSED = 3
 EXIT_INVALID = 4
 EXIT_CONFIG = 5
+#: Whoever read the output stopped before its end: what a shell gives a tool killed by SIGPIPE.
+EXIT_OUTPUT_CLOSED = 141
 
 
 class SzsdlcError(Exception):
