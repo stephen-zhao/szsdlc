@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import os
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -269,15 +270,36 @@ class Entity:
         return path.read_bytes().decode("utf-8", errors="replace")
 
     def artifact_files(self) -> list[Path]:
-        """Every file in the entity's directory except its own entity.md and writes in progress.
+        """Everything in the entity's directory, at any depth, except its own entity.md and writes in progress.
 
-        Not a link out of it: `convert` would copy what it leads to into the project.
+        Files and links, and each folder with nothing in it: together, the
+        whole tree. What this leaves out is lost when the directory is deleted
+        (WI-0119). Not a link out of it: `convert` would bring what it leads to
+        into the project.
         """
         if self.home is None or not self.home.is_dir():
             return []
-        return sorted(p for p in self.home.iterdir()
-                      if p.name != self.config.entity_filename and not atomic.is_temporary(p) and p.is_file()
-                      and self.artifact_path(p.name) is not None)
+
+        def unreadable(error: OSError) -> None:
+            raise error  # rather than pass for a folder with nothing in it
+
+        found = []
+        for folder, folders, files in os.walk(self.home, onerror=unreadable):  # not into links, which can loop
+            here = Path(folder)
+            links = [name for name in folders if (here / name).is_symlink()]
+            kept = [path for name in files + links
+                    if (path := here / name) != self.home / self.config.entity_filename
+                    and not atomic.is_temporary(path)
+                    and self.artifact_path(path.relative_to(self.home).as_posix()) is not None]
+            if not kept and len(links) == len(folders) and here != self.home:
+                kept = [here]
+            found += kept
+        return sorted(found)
+
+    def artifact_names(self) -> list[str]:
+        """What `artifact_files` finds, by path inside the entity's directory; a folder ends with a slash."""
+        return [path.relative_to(self.home).as_posix() + ("/" if path.is_dir() else "")
+                for path in self.artifact_files()]
 
     @property
     def progress(self) -> Progress | None:

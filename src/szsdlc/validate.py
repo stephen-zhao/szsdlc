@@ -371,7 +371,8 @@ def orphan_files(config: Config, store: EntityStore) -> list[Finding]:
             continue
         allowed = set(entity.type.artifacts) | {config.entity_filename}
         for path in entity.artifact_files():
-            if path.name not in allowed:
+            # Only at the top: a folder of images would be a warning for each.
+            if path.parent == entity.home and not path.is_dir() and path.name not in allowed:
                 findings.append(Finding(
                     kind="orphan-file", ref=entity.id.text, level="warning",
                     message=f"{path.name} is not a declared artifact of "
