@@ -426,16 +426,68 @@ def test_a_link_pointed_at_another_project_since_does_not_hand_it_the_old_store(
     assert backend.project_sdlc_store_for(unrelated).type == "workdir"
 
 
-def test_an_asset_root_linked_under_two_spellings_belongs_to_one_store(linked_clone, tmp_path):
+def test_a_store_link_that_leads_elsewhere_is_reported_and_pruned(linked_clone, tmp_path, monkeypatch, capsys):
+    app, spelt, real = linked_clone
+    alias = tmp_path / "alias"
+    alias.symlink_to(asset_root(tmp_path, "unrelated"), target_is_directory=True)
+
+    def add_alias(data):
+        [entry] = data["project_sdlc_stores"].values()
+        data["project_sdlc_stores"][str(alias)] = {**entry, "dir": str(alias), "asset_roots": []}
+    edit_record(add_alias)
+    monkeypatch.chdir(app)
+    assert run("backend", "prune") == 0
+    assert f"{alias} is a link that now leads to something else" in capsys.readouterr().out
+    assert list(record()["project_sdlc_stores"]) == [str(real)]
+
+
+def test_an_asset_root_link_pointed_at_another_folder_does_not_hand_it_the_store(linked_clone, tmp_path, monkeypatch,
+                                                                                 capsys):
+    app, _, real = linked_clone
+    current = tmp_path / "current"
+
+    def spell_through_link(data):  # as recorded while the link led to the app
+        [entry] = data["project_sdlc_stores"].values()
+        entry["asset_roots"] = [str(current)]
+        data["asset_roots"] = {str(current): str(real)}
+    edit_record(spell_through_link)
+    current.symlink_to(app, target_is_directory=True)
+    assert backend.project_sdlc_store_for(app).type == "git"
+    current.unlink()
+    app2 = asset_root(tmp_path, "app2")
+    current.symlink_to(app2, target_is_directory=True)
+    assert backend.project_sdlc_store_for(app2) is None
+    monkeypatch.chdir(real)
+    assert run("backend", "prune") == 0
+    assert f"asset root {current} of {real} is a link that now leads" in capsys.readouterr().out
+    assert backend.project_sdlc_store_for(app2) is None
+    assert record()["asset_roots"] == {}
+
+
+def test_an_asset_root_linked_under_two_spellings_belongs_to_the_store_it_selects(linked_clone, tmp_path):
     app, _, real = linked_clone
     alias, old = tmp_path / "alias", asset_root(tmp_path, "old-store")
     alias.symlink_to(app, target_is_directory=True)
 
-    def link_alias_elsewhere(data):
-        data["project_sdlc_stores"][str(old)] = {"asset_roots": [str(alias)], "dir": str(old),
+    def link_the_real_one_elsewhere(data):
+        [entry] = data["project_sdlc_stores"].values()
+        entry["asset_roots"] = [str(alias)]
+        data["project_sdlc_stores"][str(old)] = {"asset_roots": [str(app)], "dir": str(old),
                                                  "backend_type": "dir", "backend_state": {}}
-        data["asset_roots"][str(alias)] = str(old)
-    edit_record(link_alias_elsewhere)
+        data["asset_roots"] = {str(alias): str(real), str(app): str(old)}
+    edit_record(link_the_real_one_elsewhere)
     assert {s.project_sdlc_root: s.asset_roots for s in backend.project_sdlc_stores()} == {real: (app,), old: ()}
     assert backend.project_sdlc_store_for(app).project_sdlc_root == real
     assert backend.stale_project_sdlc_stores() == []
+
+
+def test_validate_reports_this_projects_stale_records(linked_clone, tmp_path):
+    app, _, real = linked_clone
+
+    def add_a_gone_one(data):
+        [entry] = data["project_sdlc_stores"].values()
+        entry["asset_roots"].append(str(tmp_path / "gone"))
+        data["asset_roots"][str(tmp_path / "gone")] = str(real)
+    edit_record(add_a_gone_one)
+    [row] = [r for r in ops.call("validate", {"limit": 0}, str(app)).rows if r.kind == "stale-record"]
+    assert "gone" in row.message

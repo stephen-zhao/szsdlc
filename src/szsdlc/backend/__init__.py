@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import hashlib
 import json
 import os
@@ -572,6 +573,16 @@ def _place(root: str, entry: dict) -> tuple[str, str]:
     return _real(root), _real(store_dir)
 
 
+def _asset_place(asset: str, store_dir: str) -> str:
+    """The real path of a recorded asset root, or as spelt when it is a link whose folder does not use the store.
+
+    The link may lead somewhere else since. An asset root has no URL to check,
+    so only its own settings say that it is still one (`_selects`).
+    """
+    real = _real(asset)
+    return real if real == asset or _selects(Path(real), Path(store_dir)) else asset
+
+
 def _with_real_paths(record: dict[str, dict]) -> dict[str, dict]:
     """`record` with every path real, and the entries that are then one place merged.
 
@@ -582,6 +593,7 @@ def _with_real_paths(record: dict[str, dict]) -> dict[str, dict]:
     `workdir` again. Between equals, the one recorded by its real path wins.
     """
     places = {root: _place(root, entry) for root, entry in record["project_sdlc_stores"].items()}
+    asset_place = functools.cache(lambda asset, root: _asset_place(asset, places[root][1]) if root in places else asset)
 
     def rank(item: tuple[str, dict]) -> tuple[bool, bool, str]:
         root, entry = item
@@ -591,7 +603,7 @@ def _with_real_paths(record: dict[str, dict]) -> dict[str, dict]:
     dropped: set[tuple[str, str]] = set()
     for root, entry in sorted(record["project_sdlc_stores"].items(), key=rank):
         place, store_dir = places[root]
-        assets = {_real(asset) for asset in entry["asset_roots"]}
+        assets = {asset_place(asset, root) for asset in entry["asset_roots"]}
         kept = stores.get(place)
         if kept is None:
             stores[place] = {**entry, "dir": store_dir, "asset_roots": sorted(assets)}
@@ -603,14 +615,15 @@ def _with_real_paths(record: dict[str, dict]) -> dict[str, dict]:
             assets -= inside
         kept["asset_roots"] = sorted(assets | set(kept["asset_roots"]))
     links: dict[str, str] = {}
-    for asset, root in sorted(record["asset_roots"].items(), key=lambda link: link[0] != _real(link[0])):
-        real_asset, place = _real(asset), places[root][0] if root in places else _real(root)
-        if (real_asset, place) in dropped:
+    # A link that was followed goes first: its settings were just seen to select its store.
+    for asset, root in sorted(record["asset_roots"].items(), key=lambda link: asset_place(*link) == link[0]):
+        found, place = asset_place(asset, root), places[root][0] if root in places else _real(root)
+        if (found, place) in dropped:
             continue
-        if links.setdefault(real_asset, place) != place and place in stores:
+        if links.setdefault(found, place) != place and place in stores:
             # One asset root, linked under two spellings to two stores: it
             # leaves the list of the one it is no longer linked to.
-            stores[place]["asset_roots"] = [a for a in stores[place]["asset_roots"] if a != real_asset]
+            stores[place]["asset_roots"] = [a for a in stores[place]["asset_roots"] if a != found]
     return {"project_sdlc_stores": stores, "asset_roots": links}
 
 
@@ -901,7 +914,8 @@ def stale_project_sdlc_stores(record: dict[str, dict] | None = None) -> list[tup
     """What in the record no longer holds, as `(kind, key, problem)`.
 
     A store whose project sdlc root or dir is gone, an asset root that is gone,
-    and a list and a link that disagree. Reported, never removed here: a drive
+    either of them recorded through a link that now leads somewhere else, and
+    a list and a link that disagree. Reported, never removed here: a drive
     that is not mounted must not lose its entry. `szsdlc backend prune`
     removes them.
     """
@@ -913,13 +927,20 @@ def stale_project_sdlc_stores(record: dict[str, dict] | None = None) -> list[tup
         if not Path(root).is_dir() or not Path(entry.get("dir") or root).is_dir():
             found.append(("store", root, f"project sdlc store {root} no longer exists"))
             continue
+        store_dir = entry.get("dir") or root
+        if (root, store_dir) != (_real(root), _real(store_dir)):  # left as spelt by `_place`
+            found.append(("store", root, f"project sdlc store {root} is a link that now leads to something else"))
+            continue
         for asset in entry.get("asset_roots") or []:
             if is_home_folder(asset):
                 found.append(("home", asset, f"asset root {asset} of {root} is the home folder, "
                                              f"which is never a project's asset root"))
             elif not Path(asset).is_dir():
                 found.append(("asset_root", asset, f"asset root {asset} of {root} no longer exists"))
-            elif _incidental(Path(asset), Path(entry.get("dir") or root)):
+            elif asset != _real(asset) and _selects(Path(asset), Path(store_dir)) is False:
+                found.append(("asset_root", asset, f"asset root {asset} of {root} is a link that now leads to a "
+                                                   f"folder that does not use it"))
+            elif _incidental(Path(asset), Path(store_dir)):
                 found.append(("incidental", asset, f"asset root {asset} of {root} contains its project sdlc "
                                                    f"store dir without selecting it"))
             elif links.get(asset) != root:
