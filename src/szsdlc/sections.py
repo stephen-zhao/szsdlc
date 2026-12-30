@@ -145,10 +145,9 @@ def read(path: Path) -> str:
     return path.read_bytes().decode("utf-8", errors="replace")
 
 
-def write(path: Path, text: str) -> None:
+def write(path: Path, text: str, root: Path) -> None:
     """Bytes, not text: line endings are part of what stays untouched."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic.write(path, text.encode("utf-8"))
+    atomic.write(path, text.encode("utf-8"), root=root)
 
 
 def _rebuild(preamble: str, sections: list[Section]) -> str:

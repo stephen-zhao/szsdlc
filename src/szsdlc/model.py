@@ -365,14 +365,14 @@ class Entity:
         if self.layout == "section":
             self._save_section()
             return
-        atomic.write(self.path, self.render().encode("utf-8"))
+        atomic.write(self.path, self.render().encode("utf-8"), root=self.config.root)
 
     def _save_section(self) -> None:
         text = sections.read(self.path)
         sections.write(self.path, sections.upsert(
             text, self._section_name, self.id.text,
             sections.heading_for(self.id.text, self.title), self.render(),
-        ))
+        ), self.config.root)
 
     def delete(self) -> None:
         """Remove this entity's storage, whatever shape it takes.
@@ -381,10 +381,11 @@ class Entity:
         two layouts and catastrophic for the third, where that path is the file
         every other entry of the type lives in.
         """
+        atomic.check_inside(self.home or self.path, self.config.root)
         if self.layout == "section":
             text = sections.read(self.path)
             sections.write(self.path,
-                           sections.remove(text, self._section_name, self.id.text))
+                           sections.remove(text, self._section_name, self.id.text), self.config.root)
         elif self.home is not None:
             shutil.rmtree(self.home)
         else:
@@ -556,7 +557,7 @@ def create_entity(config: Config, ids: IdSpace, entity_type: EntityType, *,
     basename = ids.basename(entity_id, title or _first_line(body))
 
     directory = config.dir_for(entity_type)
-    directory.mkdir(parents=True, exist_ok=True)
+    atomic.directory(directory, config.root)
 
     layout = layout or entity_type.new_entry_layout
     if layout not in entity_type.layouts:  # pragma: no cover - callers check
@@ -622,17 +623,10 @@ def relayout(config: Config, ids: IdSpace, entity: Entity, layout: str) -> Entit
     document = frontmatter.parse(entity.render())
 
     if layout == "directory":
-        home.mkdir(parents=True, exist_ok=True)
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic.directory(home, config.root)
 
     moved = Entity(entity.id, entity.type, config, path, document, home, layout)
     moved.save()
-
-    carried = entity.artifact_files() if entity.home is not None else []
-    if carried and home is not None:
-        for artifact in carried:
-            shutil.copy2(artifact, home / artifact.name)
 
     entity.delete()
     return moved
