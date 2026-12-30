@@ -363,6 +363,15 @@ class GitBackend(RetiredNames):
             (local / ".git" / "config").chmod(0o600)
         self._refuse_escape()
 
+    def is_here(self) -> bool:
+        """Whether the store dir is a clone of our URL. True when git cannot say: nothing shows otherwise."""
+        if not (self.project_sdlc_store_dir / ".git").exists():
+            return False
+        try:
+            return self._config("remote.origin.url") == self.url
+        except GitError:
+            return True
+
     def _verify_clone(self) -> None:
         """The clone is of our URL, on our branch — or it is not used at all.
 

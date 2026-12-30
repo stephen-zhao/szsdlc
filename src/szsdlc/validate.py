@@ -587,7 +587,7 @@ def stale_records(config: Config) -> list[Finding]:
     """
     from . import backend as backend_module
 
-    root = str(config.root)
+    root = backend_module._real(config.root)  # as the record spells it
     try:
         record = backend_module._read_record()
     except Exception:  # noqa: BLE001 - an unreadable record is szsdlc backend's to report

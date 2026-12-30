@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import hashlib
 import json
 import os
@@ -196,6 +197,10 @@ class Backend(Protocol):
     # every check applies, or None when `text` is not one of its locations; it
     # raises ConfigError for one it recognises and refuses. A backend without
     # it never claims a location. See `from_location` below.
+
+    # Optional: `is_here(self) -> bool`, whether the project sdlc store dir
+    # still holds this store, asked without the network when a recorded path
+    # leads through a symlink. A backend without it is taken to be there.
 
     @classmethod
     def restore(cls, store: Path, state: dict[str, Any]) -> Backend:
@@ -541,8 +546,89 @@ def _refuse_record(path: Path, problem: str) -> ConfigError:
     return ConfigError(f"{path} {problem}.", fix=f"repair or remove {path}; szsdlc rebuilds it")
 
 
+def _real(path: Path | str) -> str:
+    """`path` as the record spells it: absolute, through no symlink and no Windows short name.
+
+    A process's working directory is always the real path, however the folder
+    was reached, so a path kept as it was spelt would not match it (WI-0118).
+    """
+    try:
+        return os.path.realpath(path)
+    except (OSError, ValueError):  # a NUL byte
+        return os.path.abspath(path)
+
+
+def _place(root: str, entry: dict) -> tuple[str, str]:
+    """The real project sdlc root and dir of a recorded entry, or both as spelt when its store is not there.
+
+    A symlink can be pointed at another project after the entry was recorded.
+    Made real, the entry would then claim that project; as spelt, it claims
+    nothing but the link.
+    """
+    store_dir = entry["dir"] or root
+    if (_real(root), _real(store_dir)) != (root, store_dir):
+        backend = _restore(root, {**entry, "dir": store_dir})
+        if backend is not None and not getattr(backend, "is_here", lambda: True)():
+            return root, store_dir
+    return _real(root), _real(store_dir)
+
+
+def _asset_place(asset: str, store_dir: str) -> str:
+    """The real path of a recorded asset root, or as spelt when it is a link whose folder does not use the store.
+
+    The link may lead somewhere else since. An asset root has no URL to check,
+    so only its own settings say that it is still one (`_selects`).
+    """
+    real = _real(asset)
+    return real if real == asset or _selects(Path(real), Path(store_dir)) else asset
+
+
+def _with_real_paths(record: dict[str, dict]) -> dict[str, dict]:
+    """`record` with every path real, and the entries that are then one place merged.
+
+    Before WI-0118 paths were recorded as spelt, and a command inside a clone
+    reached through a symlink recorded it again as a `workdir` project. An
+    entry with another backend wins over that one, whose asset roots inside
+    the clone go with it: listed, they would have the clone served by
+    `workdir` again. Between equals, the one recorded by its real path wins.
+    """
+    places = {root: _place(root, entry) for root, entry in record["project_sdlc_stores"].items()}
+    asset_place = functools.cache(lambda asset, root: _asset_place(asset, places[root][1]) if root in places else asset)
+
+    def rank(item: tuple[str, dict]) -> tuple[bool, bool, str]:
+        root, entry = item
+        return entry["backend_type"] == WORKDIR, root != places[root][0], root
+
+    stores: dict[str, dict] = {}
+    dropped: set[tuple[str, str]] = set()
+    for root, entry in sorted(record["project_sdlc_stores"].items(), key=rank):
+        place, store_dir = places[root]
+        assets = {asset_place(asset, root) for asset in entry["asset_roots"]}
+        kept = stores.get(place)
+        if kept is None:
+            stores[place] = {**entry, "dir": store_dir, "asset_roots": sorted(assets)}
+            continue
+        if entry["backend_type"] == WORKDIR and kept["backend_type"] != WORKDIR:
+            clone = Path(kept["dir"])
+            inside = {asset for asset in assets if clone in (Path(asset), *Path(asset).parents)}
+            dropped |= {(asset, place) for asset in inside - set(kept["asset_roots"])}
+            assets -= inside
+        kept["asset_roots"] = sorted(assets | set(kept["asset_roots"]))
+    links: dict[str, str] = {}
+    # A link that was followed goes first: its settings were just seen to select its store.
+    for asset, root in sorted(record["asset_roots"].items(), key=lambda link: asset_place(*link) == link[0]):
+        found, place = asset_place(asset, root), places[root][0] if root in places else _real(root)
+        if (found, place) in dropped:
+            continue
+        if links.setdefault(found, place) != place and place in stores:
+            # One asset root, linked under two spellings to two stores: it
+            # leaves the list of the one it is no longer linked to.
+            stores[place]["asset_roots"] = [a for a in stores[place]["asset_roots"] if a != found]
+    return {"project_sdlc_stores": stores, "asset_roots": links}
+
+
 def _read_record(*, strict: bool = False) -> dict[str, dict]:
-    """The record: `{"project_sdlc_stores": {...}, "asset_roots": {...}}`.
+    """The record: `{"project_sdlc_stores": {...}, "asset_roots": {...}}`, every path real.
 
     Empty when there is none. A file that exists but cannot be read, or holds
     an entry of the wrong shape, is empty (or loses that entry) for lookups,
@@ -556,7 +642,7 @@ def _read_record(*, strict: bool = False) -> dict[str, dict]:
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return _migrated_record(strict=strict)
+        return _with_real_paths(_migrated_record(strict=strict))
     except (OSError, ValueError, RecursionError) as exc:  # nested past the decoder's depth
         if strict:
             raise _refuse_record(path, f"cannot be read ({exc})") from None
@@ -570,7 +656,7 @@ def _read_record(*, strict: bool = False) -> dict[str, dict]:
     if strict and record != {"project_sdlc_stores": loaded["project_sdlc_stores"],
                              "asset_roots": loaded["asset_roots"]}:
         raise _refuse_record(path, "holds an entry that is not a project sdlc store or an asset root link")
-    return record
+    return _with_real_paths(record)
 
 
 def _well_formed(loaded: dict) -> dict[str, dict]:
@@ -625,8 +711,17 @@ def _migrated_record(*, strict: bool) -> dict[str, dict]:
 
 
 def _entry_for(backend: Backend, asset_roots: list[str]) -> dict[str, Any]:
-    return {"asset_roots": sorted(set(asset_roots)), "dir": str(backend.project_sdlc_store_dir),
+    return {"asset_roots": sorted(set(asset_roots)), "dir": _real(backend.project_sdlc_store_dir),
             "backend_type": backend.type, "backend_state": backend.state()}
+
+
+def _is_saved(record: dict[str, dict]) -> bool:
+    """Whether the file already holds `record`, path for path."""
+    try:
+        saved = json.loads(_project_sdlc_stores_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(saved, dict) and all(saved.get(part) == record[part] for part in record)
 
 
 def _write_record(record: dict[str, dict]) -> None:
@@ -638,12 +733,12 @@ def _write_record(record: dict[str, dict]) -> None:
 
 def _with_store(record: dict[str, dict], backend: Backend, asset_root: Path | None) -> dict[str, dict]:
     """`record` with `backend`'s store, and `asset_root` linked to it, as they are now."""
-    root = str(backend.project_sdlc_root)
+    root = _real(backend.project_sdlc_root)
     stores = {key: dict(value) for key, value in record["project_sdlc_stores"].items()}
     links = dict(record["asset_roots"])
     roots = list((stores.get(root) or {}).get("asset_roots") or [])
     if asset_root is not None:
-        asset = str(asset_root)
+        asset = _real(asset_root)
         previous = links.get(asset)
         if previous and previous != root and previous in stores:  # it moved: leave the old list
             stores[previous]["asset_roots"] = [a for a in stores[previous].get("asset_roots", []) if a != asset]
@@ -670,9 +765,8 @@ def _record_project_sdlc_store(backend: Backend, asset_root: Path | None = None)
     # Compared under the lock, so a prune running at the same time is never
     # undone by a stale "nothing changed": a write only on change.
     with _locked(path):
-        record = _read_record(strict=True)
-        updated = _with_store(record, backend, asset_root)
-        if updated != record or not path.is_file():  # an in-memory migration is saved here
+        updated = _with_store(_read_record(strict=True), backend, asset_root)
+        if not _is_saved(updated):  # an in-memory migration or merge is saved here
             _write_record(updated)
 
 
@@ -694,7 +788,7 @@ def _recorded_entry(path: Path | str | None) -> tuple[str, dict] | None:
     stores, links = record["project_sdlc_stores"], record["asset_roots"]
     if not stores:
         return None
-    here = Path(os.path.abspath(path))
+    here = Path(_real(path))
     lineage = (here, *here.parents)
     holder = _holding_store(stores, lineage)
     for candidate in lineage:
@@ -766,7 +860,7 @@ def is_home_folder(path: Path | str) -> bool:
 def _selects(asset: Path, store_dir: Path) -> bool | None:
     """Whether `asset`'s own settings select the store kept in `store_dir`; None when they cannot be read."""
     try:
-        return Path(os.path.abspath(resolve(asset).project_sdlc_store_dir)) == store_dir
+        return _real(resolve(asset).project_sdlc_store_dir) == _real(store_dir)
     except (ConfigError, OSError):
         return None
 
@@ -778,7 +872,7 @@ def _incidental(asset: Path, store_dir: Path) -> bool:
     called incidental: a settings file being repaired must not cost an asset
     root its record.
     """
-    store_dir = Path(os.path.abspath(store_dir))
+    asset, store_dir = Path(_real(asset)), Path(_real(store_dir))
     return store_dir != asset and asset in store_dir.parents and _selects(asset, store_dir) is False
 
 
@@ -800,7 +894,7 @@ def _record_decides(path: Path | str | None) -> Backend | None:
     every clone under it to settings, which read the clone as its own asset
     root and refuse it.
     """
-    here = Path(os.path.abspath(path or Path.cwd()))
+    here = Path(_real(path or Path.cwd()))
     found = _recorded_entry(here)
     if found is None:
         return None
@@ -819,7 +913,8 @@ def stale_project_sdlc_stores(record: dict[str, dict] | None = None) -> list[tup
     """What in the record no longer holds, as `(kind, key, problem)`.
 
     A store whose project sdlc root or dir is gone, an asset root that is gone,
-    and a list and a link that disagree. Reported, never removed here: a drive
+    either of them recorded through a link that now leads somewhere else, and
+    a list and a link that disagree. Reported, never removed here: a drive
     that is not mounted must not lose its entry. `szsdlc backend prune`
     removes them.
     """
@@ -831,13 +926,20 @@ def stale_project_sdlc_stores(record: dict[str, dict] | None = None) -> list[tup
         if not Path(root).is_dir() or not Path(entry.get("dir") or root).is_dir():
             found.append(("store", root, f"project sdlc store {root} no longer exists"))
             continue
+        store_dir = entry.get("dir") or root
+        if (root, store_dir) != (_real(root), _real(store_dir)):  # left as spelt by `_place`
+            found.append(("store", root, f"project sdlc store {root} is a link that now leads to something else"))
+            continue
         for asset in entry.get("asset_roots") or []:
             if is_home_folder(asset):
                 found.append(("home", asset, f"asset root {asset} of {root} is the home folder, "
                                              f"which is never a project's asset root"))
             elif not Path(asset).is_dir():
                 found.append(("asset_root", asset, f"asset root {asset} of {root} no longer exists"))
-            elif _incidental(Path(asset), Path(entry.get("dir") or root)):
+            elif asset != _real(asset) and _selects(Path(asset), Path(store_dir)) is False:
+                found.append(("asset_root", asset, f"asset root {asset} of {root} is a link that now leads to a "
+                                                   f"folder that does not use it"))
+            elif _incidental(Path(asset), Path(store_dir)):
                 found.append(("incidental", asset, f"asset root {asset} of {root} contains its project sdlc "
                                                    f"store dir without selecting it"))
             elif links.get(asset) != root:
@@ -859,6 +961,8 @@ def prune_project_sdlc_stores() -> list[str]:
         record = _read_record(strict=True)
         stale = stale_project_sdlc_stores(record)
         if not stale:
+            if path.is_file() and not _is_saved(record):  # merged on reading
+                _write_record(record)
             return []
         stores = {key: dict(value) for key, value in record["project_sdlc_stores"].items()}
         links = dict(record["asset_roots"])
