@@ -125,7 +125,32 @@ def test_a_link_inside_the_folder_leads_to_the_carried_file(run, project, tmp_pa
     new = entities(project).by_text("SPK-0001").home
     assert (new / "whole.md").is_symlink() and (new / "whole.md").read_text(encoding="utf-8") == "kept\n"
     assert (new / "notes" / "up").resolve() == new.resolve()
-    assert not (new / "notes" / "out").is_symlink()
+    assert sorted(p.name for p in (new / "notes").iterdir()) == ["n.md", "up"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+def test_a_named_pipe_does_not_stop_a_convert(run, project):
+    run("new", "work_item", "--title", "W")
+    os.mkfifo(entities(project).by_text("WI-0001").home / "pipe")
+    assert run("convert", "WI-0001", "spike")[0] == 0
+
+
+def test_a_folder_that_cannot_be_read_stops_a_convert_but_not_validate(run, project, monkeypatch):
+    run("new", "work_item", "--title", "W")
+    home = entities(project).by_text("WI-0001").home
+    (home / "closed").mkdir()
+    scandir = os.scandir
+
+    def denied(path="."):
+        if str(path) == str(home / "closed"):  # not chmod: root reads it all the same
+            raise PermissionError(13, "Permission denied", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", denied)
+    assert run("validate")[0] == 0
+    code, _, err = run("convert", "WI-0001", "spike")
+    assert code != 0 and "closed cannot be read: Permission denied" in err
+    assert (home / "closed").is_dir() and entities(project).by_text("SPK-0001") is None
 
 
 def contents(project) -> dict[str, bytes | None]:

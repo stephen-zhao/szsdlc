@@ -36,7 +36,7 @@ from jsonschema import Draft202012Validator
 
 from . import atomic, frontmatter, sections
 from .config import Config, EntityType
-from .errors import InternalError
+from .errors import InternalError, Refused
 from .ids import EntityId, IdSpace
 from .text import normalize_tags
 
@@ -274,24 +274,28 @@ class Entity:
 
         Files and links, and each folder with nothing in it: together, the
         whole tree. What this leaves out is lost when the directory is deleted
-        (WI-0119). Not a link out of it: `convert` would bring what it leads to
-        into the project.
+        (WI-0119). That is a link out of it, since `convert` would bring what
+        it leads to into the project, and a pipe or socket, which holds nothing.
         """
         if self.home is None or not self.home.is_dir():
             return []
 
         def unreadable(error: OSError) -> None:
-            raise error  # rather than pass for a folder with nothing in it
+            # Not left out: it would pass for a folder with nothing in it.
+            raise Refused(f"{error.filename} cannot be read: {error.strerror}.",
+                          fix="make it readable, or move it out of the entity's folder, then rerun")
 
         found = []
-        for folder, folders, files in os.walk(self.home, onerror=unreadable):  # not into links, which can loop
+        for folder, folders, files in os.walk(self.home, onerror=unreadable):
             here = Path(folder)
-            links = [name for name in folders if (here / name).is_symlink()]
+            links = [name for name in folders if atomic.is_link(here / name)]
+            folders[:] = [name for name in folders if name not in links]  # a link can lead out, or loop
             kept = [path for name in files + links
                     if (path := here / name) != self.home / self.config.entity_filename
                     and not atomic.is_temporary(path)
+                    and (atomic.is_link(path) or path.is_file())
                     and self.artifact_path(path.relative_to(self.home).as_posix()) is not None]
-            if not kept and len(links) == len(folders) and here != self.home:
+            if not kept and not folders and here != self.home:
                 kept = [here]
             found += kept
         return sorted(found)

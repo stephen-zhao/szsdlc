@@ -59,7 +59,7 @@ def layout(params: LayoutParams, project: Project) -> LayoutResult:
         raise BadInput(
             f"layout: a {target} has nowhere to put an artifact, but "
             f"{entity.id.text} carries {', '.join(carried)}.",
-            fix="move or remove those artifacts, then rerun",
+            fix=f"move or remove those artifacts from {entity.home}, then rerun",
         )
     before = entity.layout
     laid = relayout(project.config, project.ids, entity, target)

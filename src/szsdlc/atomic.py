@@ -36,6 +36,11 @@ def is_temporary(path: Path) -> bool:
     return path.name.startswith(".") and path.name.endswith(SUFFIX)
 
 
+def is_link(path: Path) -> bool:
+    """Whether `path` is a symlink, or a Windows junction, which only `isjunction` tells from a real folder."""
+    return path.is_symlink() or path.is_junction()
+
+
 def is_outside(path: Path, root: Path) -> bool:
     """Whether writing to `path` would land outside `root`, or in its `.git`, once links are followed."""
     target = Path(os.path.realpath(path))

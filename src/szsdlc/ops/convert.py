@@ -8,6 +8,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import atomic
 from ..errors import BadInput
 from ..model import create_entity
 from . import _views
@@ -47,7 +48,7 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
         raise BadInput(
             f"convert: a {target_type.name} has nowhere to put an artifact, "
             f"but {entity.id.text} carries {', '.join(extra)}.",
-            fix="move or remove those artifacts, then rerun",
+            fix=f"move or remove those artifacts from {entity.home}, then rerun",
         )
     # Artifacts decide the child's layout when the type leaves it open. The
     # alternative is creating it in the cheapest one and dropping them.
@@ -90,11 +91,11 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
 def _carry(artifact: Path, to: Path) -> None:
     """Copy one file, link or empty folder to its place in the new entity's directory."""
     to.parent.mkdir(parents=True, exist_ok=True)
-    if artifact.is_symlink():
+    if atomic.is_link(artifact):
         # Written anew: as it stands it may name the directory that is about to be deleted.
         leads = os.path.relpath(os.path.realpath(artifact), os.path.realpath(artifact.parent))
         to.symlink_to(leads, target_is_directory=artifact.is_dir())
     elif artifact.is_dir():
         to.mkdir()
     else:
-        shutil.copy2(artifact, to)
+        shutil.copy2(artifact, to, follow_symlinks=False)
