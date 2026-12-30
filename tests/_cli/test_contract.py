@@ -474,6 +474,7 @@ def test_output_survives_a_non_utf8_console(tmp_path, monkeypatch):
 @pytest.mark.parametrize("unbuffered", ["", "1"], ids=["buffered", "unbuffered"])
 @pytest.mark.parametrize("argv,status", [
     (["list"], 141), (["next"], 141), (["backend"], 141), (["capture", "nobody reads this"], 141),
+    (["set", "--help"], 141),
     (["show", "WI-0099"], EXIT_BAD_INPUT),  # a refusal keeps its own
 ], ids=lambda value: value[0] if isinstance(value, list) else "")
 def test_a_closed_pipe_ends_a_command_quietly(tmp_path, argv, status, unbuffered):

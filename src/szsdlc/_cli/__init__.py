@@ -215,7 +215,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(exc.render(), file=sys.stderr)
         return exc.exit_code
     except SystemExit as exc:  # --help
-        return int(exc.code or 0)
+        return EXIT_OUTPUT_CLOSED if _output.was_cut_short() else int(exc.code or 0)
     except InternalError as exc:
         # A broken model invariant is a szsdlc bug, never a project finding.
         print(f"internal error: {exc}", file=sys.stderr)
