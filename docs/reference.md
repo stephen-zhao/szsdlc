@@ -577,6 +577,10 @@ szsdlc records every project it runs on, whatever its sdlc backend type, in
   spellings are merged when read, and saved merged by the next command that
   records its store or by `szsdlc backend prune`; one with a `git` or `dir`
   backend wins over a `workdir` one.
+- **A link is followed only while it still leads to the same thing:** a git
+  store's to a clone of its URL, an asset root's to a folder whose settings
+  select that store. Otherwise the entry stays as spelt and serves nothing, and
+  `szsdlc backend prune` removes it.
 - **Asset roots both ways:** a store lists every asset root that has used it,
   and each asset root links to exactly one project sdlc root. The two are
   always written together, under one lock, in one atomic replace; an asset root
@@ -603,7 +607,7 @@ szsdlc records every project it runs on, whatever its sdlc backend type, in
   so, with the fix.
 - **Stale entries are reported, never removed silently:** `szsdlc backend` says
   how many entries no longer hold (a project sdlc root or dir that is gone, an
-  asset root that is gone, the home folder recorded as an asset root by an
+  asset root that is gone, a link to either that now leads elsewhere, the home folder recorded as an asset root by an
   older szsdlc, an asset root that holds a store dir without selecting it, a
   list and a link that disagree), `validate` warns
   about those of its own project (`stale-record`), and `szsdlc backend prune`
