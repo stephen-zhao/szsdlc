@@ -170,4 +170,5 @@ def test_the_only_copy_is_never_suggested_for_deletion(run, interrupted):
     # Neither id is issued again: EPIC-0001 would then mean this spike (WI-0122).
     assert run("new", "spike", "--title", "Unrelated")[1].startswith("SPK-0003")
     message, fix = reported(interrupted)["EPIC-0001"]
-    assert "SPK-0001, which does not exist" in message and "tombstones.yml" in fix
+    assert "SPK-0001, which does not exist" in message
+    assert fix == f"delete the line for EPIC-0001 from {Tombstones.load(interrupted.root).path}"
