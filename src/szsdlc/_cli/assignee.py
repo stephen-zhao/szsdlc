@@ -6,11 +6,12 @@ import argparse
 import os
 import subprocess
 
+from .. import backend
 from ..errors import BadInput
 from ..ops import Project, assignee
 from ._output import emit_json, out
 
-#: Who a command acts as when `--who` is not given, before git's user.name.
+#: Who a command acts as when `--who` is not given.
 WHO_VARIABLE = "SZSDLC_AGENT"
 #: The session to record when `--session` is not given.
 SESSION_VARIABLE = "SZSDLC_SESSION"
@@ -60,12 +61,21 @@ def _git(*args: str) -> str | None:
     return line if done.returncode == 0 and line else None
 
 
-def who(given: str | None) -> str:
-    """`--who`, else $SZSDLC_AGENT, else git's user.name; refused with none."""
-    found = given or os.environ.get(WHO_VARIABLE) or _git("config", "user.name")
+def who(args: argparse.Namespace) -> str:
+    """`--who`, else $SZSDLC_AGENT, else, for a person, git's user.name; refused with none.
+
+    Never git's inside an agent's turn: every agent on a machine shares it, so
+    two of them would both hold the same item (WI-0115).
+    """
+    found = args.who or os.environ.get(WHO_VARIABLE)
+    if found:
+        return found
+    fix = f"szsdlc assignee {args.subcommand} {args.ref} --who <name>"
+    if backend.in_claude_turn():
+        raise BadInput(f"assignee: inside an agent's turn, say who you are: no --who or ${WHO_VARIABLE}.", fix=fix)
+    found = _git("config", "user.name")
     if not found:
-        raise BadInput(f"assignee: no name to act as: no --who, ${WHO_VARIABLE} or git user.name.",
-                       fix="szsdlc assignee set <ref> --who <name>")
+        raise BadInput(f"assignee: no name to act as: no --who, ${WHO_VARIABLE} or git user.name.", fix=fix)
     return found
 
 
@@ -76,7 +86,7 @@ def show_params(args: argparse.Namespace) -> assignee.AssigneeParams:
 def set_params(args: argparse.Namespace) -> assignee.AssigneeSetParams:
     """Where the work is defaults to this working directory's worktree and branch."""
     return assignee.AssigneeSetParams(
-        ref=args.ref, who=who(args.who),
+        ref=args.ref, who=who(args),
         session=args.session or os.environ.get(SESSION_VARIABLE),
         worktree=args.worktree or _git("rev-parse", "--show-toplevel"),
         branch=args.branch or _git("branch", "--show-current"),
@@ -84,7 +94,7 @@ def set_params(args: argparse.Namespace) -> assignee.AssigneeSetParams:
 
 
 def clear_params(args: argparse.Namespace) -> assignee.AssigneeClearParams:
-    return assignee.AssigneeClearParams(ref=args.ref, who=who(args.who),
+    return assignee.AssigneeClearParams(ref=args.ref, who=who(args),
                                         force=args.force, reason=args.reason)
 
 

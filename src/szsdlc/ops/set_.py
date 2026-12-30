@@ -26,7 +26,7 @@ DELEGATED_FIELDS = {
 }
 #: An assignment is a lock, not a field: `set` would write over someone
 #: else's hold, and around the race-safe send.
-DELEGATED_FIELDS.update({field: "szsdlc assignee set {ref}" for field in ASSIGNEE_FIELDS})
+DELEGATED_FIELDS.update({field: "szsdlc assignee set {ref} --who <name>" for field in ASSIGNEE_FIELDS})
 
 
 @dataclass(frozen=True)
