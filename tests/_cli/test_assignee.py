@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shlex
 
 import pytest
 
+from szsdlc._cli import assignee as cli
 from szsdlc.errors import EXIT_BAD_INPUT, EXIT_REFUSED
 from szsdlc.ops import assignee as assignee_ops
 
@@ -122,6 +124,35 @@ def test_who_defaults_to_the_agent_variable(run, ready, project, monkeypatch):
     run("assignee", "set", "WI-0001")
     assert held(project)["assignee"] == "session-42"
     assert held(project)["assignee_session"] == "s42"
+
+
+def test_an_agent_must_say_who_it_is_and_never_acts_as_the_git_user(run, ready, project, monkeypatch):
+    monkeypatch.setattr(cli, "_git", lambda *args: "Sam Person")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("assignee", "set", "WI-0001")
+    assert code == EXIT_BAD_INPUT and held(project)["assignee"] is None
+    assert "say who you are" in err and "szsdlc assignee set WI-0001 --who <name>" in err
+
+    assert run("assignee", "set", "WI-0001", "--who", "ana")[0] == 0
+    code, _, err = run("assignee", "clear", "WI-0001")
+    assert code == EXIT_BAD_INPUT and held(project)["assignee"] == "ana"
+    assert "szsdlc assignee clear WI-0001 --who <name>" in err
+    monkeypatch.setenv("SZSDLC_AGENT", "ana")
+    assert run("assignee", "clear", "WI-0001")[0] == 0
+
+
+def test_a_person_at_a_terminal_acts_as_their_git_user(run, ready, project, monkeypatch):
+    monkeypatch.setattr(cli, "_git", lambda *args: "Sam Person")
+    assert run("assignee", "set", "WI-0001")[0] == 0
+    assert held(project)["assignee"] == "Sam Person"
+
+
+def test_a_suggested_rerun_keeps_the_name_whatever_is_in_it(run, ready):
+    name = 'Sam "$HOME" Person'
+    run("assignee", "set", "WI-0001", "--who", "ana")
+    _, _, err = run("assignee", "clear", "WI-0001", "--who", name)
+    fix = next(line for line in err.splitlines() if line.startswith("Fix: "))
+    assert shlex.split(fix)[2:7] == ["assignee", "clear", "WI-0001", "--who", name]
 
 
 def test_a_type_that_declares_no_assignee_is_refused(run, project):

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .. import atomic
 from .. import config as config_module
+from ..config import Config
 from ..errors import BadInput, ConfigError
 from ._paths import relative
 from ._registry import operation
@@ -146,6 +147,12 @@ class InitResult(Data):
     created: tuple[str, ...]
 
 
+def _directories(config: Config) -> list[Path]:
+    """Every directory a new project starts with."""
+    return [*(config.dir_for(entity_type) for entity_type in config.entity_types.values()),
+            config.roadmaps_dir, config.views_dir, config.records_dir, config.standards_dir, config.templates_dir]
+
+
 @operation("init", params=InitParams, result=InitResult, kind="mutation",
            interfaces=frozenset({"cli"}), loads=False)
 def init(params: InitParams, where: str | None) -> InitResult:
@@ -162,8 +169,12 @@ def init(params: InitParams, where: str | None) -> InitResult:
             fix="szsdlc context",
         )
 
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic.write(config_path, STARTER_CONFIG.format(name=params.name or root.name).encode("utf-8"))
+    # Before the config is written: once it is there, a second `init` is refused.
+    planned = config_module.default_config(root)
+    for path in (*_directories(planned), *map(planned.roadmap_path, planned.roadmaps)):
+        atomic.check_inside(path, root)
+
+    atomic.write(config_path, STARTER_CONFIG.format(name=params.name or root.name).encode("utf-8"), root=root)
     # Recorded now, before anything reads the project: a store is recorded
     # once it holds a real project (WI-0067), and from inside it the record
     # is what finds it.
@@ -174,13 +185,8 @@ def init(params: InitParams, where: str | None) -> InitResult:
 
     config = config_module.load(root)
     created = [config_path]
-    for entity_type in config.entity_types.values():
-        directory = config.dir_for(entity_type)
-        directory.mkdir(parents=True, exist_ok=True)
-        created.append(directory)
-    for directory in (config.roadmaps_dir, config.views_dir, config.records_dir,
-                      config.standards_dir, config.templates_dir):
-        directory.mkdir(parents=True, exist_ok=True)
+    for directory in _directories(config):
+        atomic.directory(directory, root)
         created.append(directory)
     for name in config.roadmaps:
         roadmap = Roadmap.load(config, name)

@@ -28,6 +28,7 @@ so it is replaced by the latest and the take is refused, naming the holder.
 from __future__ import annotations
 
 import datetime as dt
+import shlex
 from dataclasses import dataclass
 from typing import Any
 
@@ -241,7 +242,7 @@ def _take_in(project: Project, ref: str) -> Project:
     return Project(str(project.config.root))
 
 
-def _lost_the_race(project: Project, ref: str, problem: str | None) -> Refused:
+def _lost_the_race(project: Project, ref: str, who: str, problem: str | None) -> Refused:
     """The send was refused: replace ours with the latest and say who holds it.
 
     `_take_in` sent everything else first, so the only unsent change the
@@ -267,7 +268,7 @@ def _lost_the_race(project: Project, ref: str, problem: str | None) -> Refused:
     # Nobody else holds it: the send failed for another reason, and the
     # refresh withdrew ours, so the store is consistent and a retry is safe.
     return Refused(f"assignee: {ref} could not be sent, so it was not assigned: {problem}",
-                   fix=f"szsdlc assignee set {ref}")
+                   fix=f'szsdlc assignee set {ref} --who {shlex.quote(who)}')
 
 
 # ---------------------------------------------------------------------------
@@ -333,7 +334,7 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
 
     report = _send(project, f"assign {ref} to {who}")
     if report is not None and not report.ok:
-        raise _lost_the_race(project, ref, report.problem)
+        raise _lost_the_race(project, ref, who, report.problem)
     return _result(entity, hours, current, took_over)
 
 
@@ -348,7 +349,7 @@ def assignee_clear(params: AssigneeClearParams, project: Project) -> AssigneeRes
     reason = " ".join((params.reason or "").split())
     if params.reason is not None and not params.force:
         raise BadInput("assignee clear: --reason explains --force, and there is no --force.",
-                       fix=f"szsdlc assignee clear {ref}")
+                       fix=f'szsdlc assignee clear {ref} --who {shlex.quote(who)}')
     # Decide on who holds it now, not on what this clone last saw.
     project = _take_in(project, ref)
     entity = project.entity(ref)
@@ -362,14 +363,14 @@ def assignee_clear(params: AssigneeClearParams, project: Project) -> AssigneeRes
         if not params.force:
             raise Refused(
                 f"{ref}: assigned to {current}, not {who}.",
-                fix=f'szsdlc assignee clear {ref} --force --reason "why"',
+                fix=f'szsdlc assignee clear {ref} --who {shlex.quote(who)} --force --reason "why"',
                 see="taking over someone's item is a person's decision",
             )
         if not reason:
             raise BadInput(
                 f"{ref}: clearing someone else's assignment needs a reason, so "
                 f"the takeover is legible later.",
-                fix=f'szsdlc assignee clear {ref} --force --reason "why"',
+                fix=f'szsdlc assignee clear {ref} --who {shlex.quote(who)} --force --reason "why"',
             )
 
     _unset_all(entity)

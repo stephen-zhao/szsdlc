@@ -122,21 +122,22 @@ def parse_call(text: str) -> tuple[str, dict] | None:
     """A `Fix:` command as the operation it runs: `(op, params)`, or None.
 
     None when `text` is not an szsdlc command, holds a placeholder, does not
-    parse, or names a command that is not an operation (`hook`). This is how
-    a refusal's fix becomes structured (`szsdlc.ops.fix_call`): the CLI's
-    parser is the one place the command grammar lives.
+    parse, would be refused as it stands, or names a command that is not an
+    operation (`hook`). This is how a refusal's fix becomes structured
+    (`szsdlc.ops.fix_call`): the CLI's parser is the one place the command
+    grammar lives.
     """
     if not text.startswith("szsdlc ") or PLACEHOLDER.search(text):
         return None
     try:
         words = shlex.split(text)
         args = build_parser().parse_args(words[1:])
+        to_params = getattr(args, "to_params", None)
+        if args.command is None or to_params is None:
+            return None
+        return args.op, to_params(args).to_dict()
     except (SzsdlcError, SystemExit, ValueError):
         return None
-    to_params = getattr(args, "to_params", None)
-    if args.command is None or to_params is None:
-        return None
-    return args.op, to_params(args).to_dict()
 
 
 def run(argv: Sequence[str] | None = None) -> int:

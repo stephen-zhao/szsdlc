@@ -34,9 +34,9 @@ ready to merged, and let a person do the merging.
 
 ## Who you are
 
-Your name is what tells your items apart from every other agent's. Without
-one, `assignee` falls back to the git user, which every agent on this
-machine shares: two of you would both "hold" the same item.
+Your name is what tells your items apart from every other agent's: two
+agents using one name would both "hold" the same item. Without a name,
+`assignee set` and `clear` are refused inside your turn.
 
 - Pass `--who <name>` on every `assignee` command and on `next --assignee`.
   An exported variable does not survive between your shell commands.

@@ -47,6 +47,11 @@ file name such as `journal.md`. A name that leads out of it (`../notes.md`, an
 absolute path) is refused in the config. A link that leads out is neither read
 nor written, and `validate` reports it.
 
+The same goes for everything szsdlc writes: a folder or file of the project may
+be a link to somewhere else inside it, but a command that would write through a
+link out of the project, or into its `.git`, is refused, and `validate` names
+the link. A linked view is left alone and the others are still drawn.
+
 A section is *a whole entity document* — the same frontmatter and body the
 other two layouts store — with a heading above it carrying the name its
 filename would have carried. A heading delimits an entry only if it parses as
@@ -193,8 +198,10 @@ The word is Jira's; the rule is stricter. An assignee is a **lock**, not a
 label: `set` is refused while someone else holds the item and is still heard
 from, so two agents working one roadmap never both start the same thing.
 
-- **Who and where.** `--who` defaults to `$SZSDLC_AGENT`, then git's
-  `user.name`; an agent passes its session id. `--session` defaults to
+- **Who and where.** `--who` defaults to `$SZSDLC_AGENT`, then, for a person
+  at a terminal, git's `user.name`. An agent must name itself: every agent on
+  a machine shares that `user.name`, so inside a Claude Code turn `set` and
+  `clear` are refused without a name. `--session` defaults to
   `$SZSDLC_SESSION`; `--worktree` and `--branch` to the working directory's.
 - **Heartbeat and staleness.** The holder's own `set` again is a heartbeat,
   and silent. An assignment with no heartbeat for

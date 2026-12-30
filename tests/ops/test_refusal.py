@@ -90,6 +90,12 @@ def test_a_fix_that_is_not_a_command_is_no_call():
     assert ops.fix_call(None) is None
 
 
+def test_a_fix_that_would_itself_be_refused_is_not_a_call(monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.delenv("SZSDLC_AGENT", raising=False)
+    assert ops.fix_call("szsdlc assignee set WI-0001") is None
+
+
 def test_any_other_exception_is_internal():
     assert ops.refusal_to_data(RuntimeError("boom")) == {
         "class": "internal", "problem": "boom", "fix": None, "see": None}

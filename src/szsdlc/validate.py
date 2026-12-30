@@ -18,12 +18,16 @@ CI and pre-commit ask one question, not two.
 
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 
+from . import atomic
 from .config import Config, EntityType
 from .context import age_days
 from .errors import BadInput
 from .graph import Finding, Graph
+from .ids import TOMBSTONE_FILENAME
 from .model import Entity, EntityStore
 from .roadmap import Roadmap, load_all as load_roadmaps, scheduling_findings
 from .text import near_duplicates
@@ -394,6 +398,43 @@ def artifacts_outside(config: Config, store: EntityStore) -> list[Finding]:
     return findings
 
 
+def links_outside(config: Config) -> list[Finding]:
+    """Links that lead out of the project from where szsdlc writes, which it refuses to follow (WI-0110).
+
+    Only there: a project may share its repository with code, whose links are
+    none of szsdlc's business. A link among an entity's artifacts is
+    `artifacts_outside`'s to report.
+    """
+    root, paths = config.root, config.data["paths"]
+    written = [root / ".szsdlc" / TOMBSTONE_FILENAME]
+    written += [root / paths["roadmaps"] / f"{name}.yml" for name in config.roadmaps]
+    written += [root / paths["views"] / view.output for view in config.views.values()]
+    written += [root / paths["records"] / record.output for record in config.records.values()]
+    for entity_type in config.entity_types.values():
+        directory = root / paths["entities"] / entity_type.dir
+        written.append(directory)
+        if directory.is_dir() and _link_outside(directory, root) is None:
+            entries = sorted(directory.iterdir())
+            written += entries
+            written += [entry / config.entity_filename for entry in entries if entry.is_dir()]
+
+    links = dict.fromkeys(link for path in written if (link := _link_outside(path, root)) is not None)
+    return [Finding(
+        kind="link-outside", ref=link.relative_to(root).as_posix(),
+        message=f"is a link to {os.path.realpath(link)}, which is not one of the project's files; "
+                "szsdlc will not write there",
+        fix=f"remove {link}, or replace it with a real file or folder",
+    ) for link in links]
+
+
+def _link_outside(path: Path, root: Path) -> Path | None:
+    """The first link on the way from `root` to `path` that leads out, if one does."""
+    for part in reversed([path, *path.parents]):
+        if part != root and part.is_relative_to(root) and part.is_symlink() and atomic.is_outside(part, root):
+            return part
+    return None
+
+
 def broken_links(config: Config, store: EntityStore, graph: Graph) -> list[Finding]:
     """Wikilinks and relative markdown links that point nowhere."""
     findings = []
@@ -581,6 +622,7 @@ def run(config: Config, store: EntityStore, graph: Graph,
     findings += tag_findings(config, store)
     findings += orphan_files(config, store)
     findings += artifacts_outside(config, store)
+    findings += links_outside(config)
     findings += broken_links(config, store, graph)
     findings += name_mismatches(store)
     findings += stale_generated(config, store, graph, roadmaps)
