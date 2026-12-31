@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from szsdlc import ops, validate
@@ -89,6 +91,80 @@ def test_converting_into_a_dynamic_type_lands_where_the_artifacts_fit(run, proje
     idea = entities(project).by_text("IDEA-0001")
     assert idea.layout == "directory"
     assert (idea.home / "design.md").is_file()
+
+
+@pytest.mark.parametrize("target", ["spike", "idea"])
+def test_convert_carries_the_whole_folder(run, project, target):
+    """WI-0119: only the files at the top were copied, and the rest went with the old folder."""
+    run("new", "work_item", "--title", "W")
+    home = entities(project).by_text("WI-0001").home
+    (home / "notes" / "deep").mkdir(parents=True)
+    (home / "empty").mkdir()
+    (home / "notes" / "deep" / "n.md").write_text("the only copy\n", encoding="utf-8")
+    (home / "notes" / "entity.md").write_text("not the entity's own\n", encoding="utf-8")
+
+    assert run("convert", "WI-0001", target)[0] == 0
+    new = next(iter(entities(project))).home
+    assert not home.exists()
+    assert (new / "notes" / "deep" / "n.md").read_text(encoding="utf-8") == "the only copy\n"
+    assert (new / "notes" / "entity.md").read_text(encoding="utf-8") == "not the entity's own\n"
+    assert (new / "empty").is_dir()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a privilege on Windows")
+def test_a_link_inside_the_folder_leads_to_the_carried_file(run, project, tmp_path_factory):
+    run("new", "work_item", "--title", "W")
+    home = entities(project).by_text("WI-0001").home
+    (home / "notes").mkdir()
+    (home / "notes" / "n.md").write_text("kept\n", encoding="utf-8")
+    (home / "whole.md").symlink_to(home / "notes" / "n.md")  # names the old folder
+    (home / "notes" / "up").symlink_to("..")
+    (home / "notes" / "out").symlink_to(tmp_path_factory.mktemp("outside"))
+
+    assert run("convert", "WI-0001", "spike")[0] == 0
+    new = entities(project).by_text("SPK-0001").home
+    assert (new / "whole.md").is_symlink() and (new / "whole.md").read_text(encoding="utf-8") == "kept\n"
+    assert (new / "notes" / "up").resolve() == new.resolve()
+    assert sorted(p.name for p in (new / "notes").iterdir()) == ["n.md", "up"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a privilege on Windows")
+def test_only_files_that_can_be_read_are_listed_as_artifacts(run, project):
+    """The viewer opens each one: a folder or a dangling link among them broke its item page."""
+    run("new", "work_item", "--title", "W")
+    item = entities(project).by_text("WI-0001")
+    (item.home / "notes").mkdir()
+    (item.home / "notes" / "n.md").write_text("x", encoding="utf-8")
+    (item.home / "empty.md").mkdir()
+    (item.home / "gone.md").symlink_to("nowhere.md")
+    (item.home / "folder").symlink_to("notes")
+    assert item.artifact_files() == [item.home / "notes" / "n.md"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+def test_a_named_pipe_does_not_stop_a_convert(run, project):
+    run("new", "work_item", "--title", "W")
+    os.mkfifo(entities(project).by_text("WI-0001").home / "pipe")
+    assert run("convert", "WI-0001", "spike")[0] == 0
+
+
+def test_a_folder_that_cannot_be_read_stops_a_convert_but_not_validate(run, project, monkeypatch):
+    run("new", "work_item", "--title", "W")
+    home = entities(project).by_text("WI-0001").home
+    (home / "closed").mkdir()
+    scandir = os.scandir
+
+    def denied(path="."):
+        if str(path) == str(home / "closed"):  # not chmod: root reads it all the same
+            raise PermissionError(13, "Permission denied", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", denied)
+    assert run("validate")[0] == 0
+    assert entities(project).by_text("WI-0001").artifact_files() == []
+    code, _, err = run("convert", "WI-0001", "spike")
+    assert code != 0 and "closed cannot be read: Permission denied" in err
+    assert (home / "closed").is_dir() and entities(project).by_text("SPK-0001") is None
 
 
 def contents(project) -> dict[str, bytes | None]:

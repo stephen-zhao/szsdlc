@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 
+from .. import atomic
 from ..errors import BadInput
 from ..model import create_entity
 from . import _views
@@ -40,12 +43,12 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
             fix=f"szsdlc show {entity.id.text}",
         )
 
-    extra = [p.name for p in entity.artifact_files()] if entity.home else []
+    extra = entity.folder_summary()
     if extra and not target_type.carries_artifacts:
         raise BadInput(
             f"convert: a {target_type.name} has nowhere to put an artifact, "
-            f"but {entity.id.text} carries {', '.join(extra)}.",
-            fix=f"remove those artifacts, then rerun",
+            f"but {entity.id.text} carries {extra}.",
+            fix=f"move or remove those artifacts from {entity.home}, then rerun",
         )
     # Artifacts decide the child's layout when the type leaves it open. The
     # alternative is creating it in the cheapest one and dropping them.
@@ -70,8 +73,8 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
     # id from dangling, or from being issued again (WI-0108).
     try:
         if entity.home is not None and child.home is not None:
-            for artifact in entity.artifact_files():
-                shutil.copy2(artifact, child.home / artifact.name)
+            for artifact in entity.folder_contents():
+                _carry(artifact, child.home / artifact.relative_to(entity.home))
         tombstones = project.ids.tombstones
         tombstones.record(entity.id.text, child.id.text)
         tombstones.save()
@@ -83,3 +86,16 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
     entity.delete()
     _views.redraw(project)
     return ConvertResult(child.id.text, entity.id.text, status)
+
+
+def _carry(artifact: Path, to: Path) -> None:
+    """Copy one file, link or empty folder to its place in the new entity's directory."""
+    to.parent.mkdir(parents=True, exist_ok=True)
+    if atomic.is_link(artifact):
+        # Written anew: as it stands it may name the directory that is about to be deleted.
+        leads = os.path.relpath(os.path.realpath(artifact), os.path.realpath(artifact.parent))
+        to.symlink_to(leads, target_is_directory=artifact.is_dir())
+    elif artifact.is_dir():
+        to.mkdir()
+    else:
+        shutil.copy2(artifact, to, follow_symlinks=False)

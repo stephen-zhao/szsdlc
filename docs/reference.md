@@ -69,7 +69,10 @@ something has to live beside it; asking to `log` against one gives it that
 directory rather than refusing. The new layout is written before the old one is
 removed, so an interruption leaves the id claimed twice — which `validate`
 reports, with both paths — rather than not at all. `convert` works the same
-way: the old entity goes only once its tombstone is saved. A convert that fails
+way: the old entity goes only once its tombstone is saved. Everything in its
+directory goes along, subfolders and links between its own files included;
+links that lead out of it do not. A type or layout with no directory has
+nowhere for them, so the command is refused and names them. A convert that fails
 before that changes nothing, and one interrupted after it leaves both entities,
 which `validate` reports with what to delete.
 

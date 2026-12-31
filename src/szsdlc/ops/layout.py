@@ -54,12 +54,12 @@ def layout(params: LayoutParams, project: Project) -> LayoutResult:
             f"layout: {entity.id.text} is already laid out as a {target}.",
             fix=f"szsdlc show {entity.id.text}",
         )
-    carried = [p.name for p in entity.artifact_files()]
+    carried = entity.folder_summary()
     if carried and target != "directory":
         raise BadInput(
             f"layout: a {target} has nowhere to put an artifact, but "
-            f"{entity.id.text} carries {', '.join(carried)}.",
-            fix="remove those artifacts, then rerun",
+            f"{entity.id.text} carries {carried}.",
+            fix=f"move or remove those artifacts from {entity.home}, then rerun",
         )
     before = entity.layout
     laid = relayout(project.config, project.ids, entity, target)

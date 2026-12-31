@@ -25,17 +25,18 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import os
 import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from jsonschema import Draft202012Validator
 
 from . import atomic, frontmatter, sections
 from .config import Config, EntityType
-from .errors import InternalError
+from .errors import InternalError, Refused
 from .ids import EntityId, IdSpace
 from .text import normalize_tags
 
@@ -269,15 +270,52 @@ class Entity:
         return path.read_bytes().decode("utf-8", errors="replace")
 
     def artifact_files(self) -> list[Path]:
-        """Every file in the entity's directory except its own entity.md and writes in progress.
+        """Every file in the entity's directory, at any depth, that can be opened and read.
 
-        Not a link out of it: `convert` would copy what it leads to into the project.
+        Not its own entity.md, a write in progress or a link out. A folder that
+        cannot be read is passed over: a page that lists these still opens.
         """
+        return [path for path in self._walk() if path.is_file()]
+
+    def folder_contents(self) -> list[Path]:
+        """Everything that has to go along when the entity's directory does (WI-0119).
+
+        `artifact_files`, and also dangling links, links to a folder, and each
+        folder with nothing in it. A link out is left behind, since `convert`
+        would bring what it leads to into the project, and so is a pipe or
+        socket, which holds nothing. Refused when a folder cannot be read: it
+        would pass for an empty one.
+        """
+        def unreadable(error: OSError) -> None:
+            raise Refused(f"{error.filename} cannot be read: {error.strerror}.",
+                          fix="make it readable, or move it out of the entity's folder, then rerun")
+
+        return self._walk(unreadable)
+
+    def folder_summary(self) -> str:
+        """The first few of `folder_contents` by name, and how many more; a folder ends with a slash."""
+        contents = self.folder_contents()
+        shown = [path.relative_to(self.home).as_posix() + ("/" if path.is_dir() else "") for path in contents[:5]]
+        more = len(contents) - len(shown)
+        return ", ".join(shown) + (f" and {more} more" if more else "")
+
+    def _walk(self, onerror: Callable[[OSError], None] | None = None) -> list[Path]:
         if self.home is None or not self.home.is_dir():
             return []
-        return sorted(p for p in self.home.iterdir()
-                      if p.name != self.config.entity_filename and not atomic.is_temporary(p) and p.is_file()
-                      and self.artifact_path(p.name) is not None)
+        found = []
+        for folder, folders, files in os.walk(self.home, onerror=onerror):
+            here = Path(folder)
+            links = [name for name in folders if atomic.is_link(here / name)]
+            folders[:] = [name for name in folders if name not in links]  # a link can lead out, or loop
+            kept = [path for name in files + links
+                    if (path := here / name) != self.home / self.config.entity_filename
+                    and not atomic.is_temporary(path)
+                    and (atomic.is_link(path) or path.is_file())
+                    and self.artifact_path(path.relative_to(self.home).as_posix()) is not None]
+            if not kept and not folders and here != self.home:
+                kept = [here]
+            found += kept
+        return sorted(found)
 
     @property
     def progress(self) -> Progress | None:
