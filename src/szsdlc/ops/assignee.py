@@ -235,8 +235,8 @@ def _write(entity: Entity, values: dict[str, Any]) -> None:
             entity.set_field(field, value)
 
 
-def _unset_all(entity: Entity) -> None:
-    for field in FIELDS:
+def _unset_all(entity: Entity, fields: tuple[str, ...] = FIELDS) -> None:
+    for field in fields:
         if field in entity.type.fields:
             entity.unset_field(field)
 
@@ -517,7 +517,8 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
             f" ({entity.status})" if entity.status != status_before else "") + (
             f", taking over from {current} (no heartbeat for over {hours}h)"
             if took_over else ""))
-    # Given to someone who has not started: nothing has been heard from them.
+    if params.queue:  # nobody has started: nothing is heard from them, or of where they work
+        _unset_all(entity, (SEEN, *WHERE.values()))
     _write(entity, {SEEN: None if params.queue else _stamp(now),
                     **{field: getattr(params, name) for name, field in WHERE.items()}})
     entity.save()

@@ -89,6 +89,14 @@ def test_the_giver_is_not_recorded_as_where_the_work_is(do, project, monkeypatch
     assert entity.field("assignee_session") is None and entity.field("assignee_seen") is None
 
 
+def test_putting_ones_own_work_back_says_nothing_of_where_it_was(do, project):
+    take(do, "ada", "--step", "design", "--session", "s1", "--branch", "b1")
+    take(do, "ada", "--queue")
+    item = entities(project).by_text("WI-0001")
+    assert (item.status, item.field("assignee")) == ("design.queued", "ada")
+    assert [item.field(f"assignee_{name}") for name in ("seen", "session", "worktree", "branch")] == [None] * 4
+
+
 def test_the_step_is_asked_for_when_there_is_more_than_one(do, project):
     err = take(do, "ada", code=EXIT_BAD_INPUT)
     assert "design, build" in err and "--step design" in err
@@ -194,3 +202,16 @@ def test_only_an_active_item_goes_stale(do, project, queue, stale):
 def test_a_suggested_move_names_a_way_to_hold_it(do, project):
     err = do("schedule", "WI-0001", "--horizon", "now", code=EXIT_REFUSED)
     assert "Fix: szsdlc assignee set WI-0001 --who <name> --step design" in err
+
+
+def test_refining_remembers_who_had_the_idea(make_project, capsys):
+    project = make_project({"entity_types": {"idea": {
+        "fields": {"assignee": {"type": "string"}, "finished_by": {"type": "string"}},
+        "workflow": {"initial": "look", "states": {
+            "_replace": True, "look": {"phases": ["queued", "active"], "to": ["refined", "dropped"]},
+            "refined": {"terminal": True}, "dropped": {"terminal": True, "abandoned": True}}}}}})
+    for argv in (["capture", "A thought"], ["assignee", "set", "IDEA-0001", "--who", "ada"],
+                 ["refine", "IDEA-0001", "--into", "work_item"]):
+        assert main(["-C", str(project.root), *argv]) == 0, capsys.readouterr().err
+    idea = entities(project).by_text("IDEA-0001")
+    assert (idea.status, idea.field("assignee"), idea.field("finished_by")) == ("refined", None, "ada")
