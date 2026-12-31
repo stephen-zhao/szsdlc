@@ -552,6 +552,10 @@ def review_leave(params: ReviewLeaveParams, project: Project) -> ReviewResult:
         if _approved_in(entity) is not None and any(r.who == who and r.verdict for r in them):
             raise Refused(f"{entity.id.text}: {who} approved it, and that is why it is {entity.status}.",
                           fix=f"szsdlc review show {entity.id.text}")
+        if _here(entity) is not None and any(r.who == who and r.verdict == CHANGES for r in them):
+            raise Refused(f"{entity.id.text}: {who} asked for changes, and that stands until the review ends.",
+                          fix=f"if {who} no longer asks for them: "
+                              f"szsdlc review claim {entity.id.text} --who {shlex.quote(who)}")
         _write(entity, rest)
         return [f"{who} left"]
 

@@ -340,6 +340,15 @@ def test_leaving_does_not_take_an_approval_out_of_the_record(do):
     assert "mako approved it" in do("review", "leave", "WI-0001", "--who", "mako", code=EXIT_REFUSED)
 
 
+def test_leaving_does_not_drop_a_request_for_changes(do):
+    claim(do, "mako", "rose")
+    verdict(do, "mako", "request-changes")
+    err = do("review", "leave", "WI-0001", "--who", "mako", code=EXIT_REFUSED)
+    assert "mako asked for changes" in err and "szsdlc review claim WI-0001 --who mako" in err
+    verdict(do, "rose", "approve")
+    assert now(do)[0] == "revise.queued"
+
+
 def test_a_reviewer_may_leave_while_the_author_works_on_it(do):
     claim(do, "mako")
     verdict(do, "mako", "request-changes")

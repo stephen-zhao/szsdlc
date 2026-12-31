@@ -291,7 +291,8 @@ other's pull requests there.
 
 - **Claiming** an item that is open for review moves it to `active`. Whoever is in
   `finished_by` did the work and is refused, and so is a claim when every place is
-  taken. Claiming again after a verdict takes the verdict back.
+  taken. Claiming again after a verdict takes the verdict back. `leave` does not:
+  it is refused for whoever asked for changes, until the review ends.
 - **It moves once everyone who claimed it has finished.** Any `request-changes`
   sends it to the step in `to` with `holder: author`, whether or not it has what
   the review step itself requires to end. Otherwise it goes to the
