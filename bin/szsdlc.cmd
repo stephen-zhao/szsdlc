@@ -1,5 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
+rem A variable of this name, set by the caller, would hide the real exit status.
+set "ERRORLEVEL="
 rem szsdlc launcher for cmd.exe and PowerShell on Windows.
 rem
 rem Resolution order, and why it is here rather than in the package:
@@ -13,8 +15,9 @@ set "SZSDLC_LAUNCHER=1"
 
 where szsdlc.exe >nul 2>&1
 if %ERRORLEVEL%==0 (
+    rem Not %%ERRORLEVEL%%: inside a block, cmd fills that in before the block runs.
     szsdlc.exe %*
-    exit /b %ERRORLEVEL%
+    exit /b !ERRORLEVEL!
 )
 
 set "PLUGIN_ROOT_PATH=%CLAUDE_PLUGIN_ROOT%"
@@ -49,7 +52,7 @@ if exist "%VENV_PATH%\Scripts\python.exe" (
         )
     )
     "%VENV_PATH%\Scripts\python.exe" -m szsdlc.cli %*
-    exit /b %ERRORLEVEL%
+    exit /b !ERRORLEVEL!
 )
 
 rem First run: build that venv, with the first interpreter that can.
