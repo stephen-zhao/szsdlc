@@ -340,8 +340,18 @@
           "uniqueItems": true
         },
         "holder": {
-          "description": "Who has an item while it is in this step, which must have phases. `assignee` (the default): whoever takes it or is given it. `author`: whoever finished the step before, who gets it back on entering. `reviewers` and `owner`: not the assignee, who is released.",
+          "description": "Who has an item while it is in this step, which must have phases. `assignee` (the default): whoever takes it or is given it. `author`: whoever finished the step before, who gets it back on entering. `reviewers`: whoever claims it with `szsdlc review claim`; their verdicts move it on. `owner`: nobody the tracker names. The last two release the assignee.",
           "enum": ["assignee", "author", "reviewers", "owner"]
+        },
+        "approvals": {
+          "description": "With `holder: reviewers`: how many approvals an item needs. 1 when not given.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_reviewers": {
+          "description": "With `holder: reviewers`: how many may review an item at once; a further claim is refused. 2 when not given.",
+          "type": "integer",
+          "minimum": 1
         },
         "labels": {
           "description": "What to show people for the phases, such as `designing` and `designed`. Without one it is the plain form, `design · active`. `queued` is always `To design`.",

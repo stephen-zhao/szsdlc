@@ -254,6 +254,8 @@ szsdlc set WI-0042 status=design.finished                     # mako is released
   or a merge, is nobody's to take over; a person can still clear it.
 - **`finished_by`** is who last finished a step, kept after they are released.
   During review that is the author.
+- **`worked_on_by`** is everyone who has had the item `active` in any step, whether
+  or not they finished it. None of them may [review](#who-reviews-it-review) it.
 
 A step says whose it is with `holder`:
 
@@ -261,7 +263,60 @@ A step says whose it is with `holder`:
 |---|---|
 | `assignee` (default) | whoever takes it, or is given it |
 | `author` | whoever finished the step before; they get it back on entering |
-| `reviewers`, `owner` | not an assignee; `assignee set` is refused |
+| `reviewers` | whoever claims it with [`review`](#who-reviews-it-review); `assignee set` is refused |
+| `owner` | not an assignee; `assignee set` is refused |
+
+### Who reviews it: `review`
+
+```bash
+szsdlc review claim   WI-0042 --who mako [--step S]     # starts it; again is a heartbeat
+szsdlc review verdict WI-0042 approve --who mako --at acme/app#7@1a2b3c4
+szsdlc review update  WI-0042 --at acme/app#7@5d6e7f8   # new commits; also --without PR
+szsdlc review leave   WI-0042 --who mako
+szsdlc review show    WI-0042 [--json]
+```
+
+For a workflow with a step whose `holder` is `reviewers`:
+
+```yaml
+review:
+  phases: [queued, active]
+  to: [revise, merge, dropped]
+  holder: reviewers
+  approvals: 1        # how many it needs; the default
+  max_reviewers: 2    # how many may review it at once; the default
+```
+
+The verdicts are `approve`, `approve-with-comments` and `request-changes`. They
+are kept here because agents that share one forge account cannot approve each
+other's pull requests there.
+
+- **Claiming** an item that is open for review moves it to `active`. Everyone in
+  `worked_on_by` is refused, also after somebody else has made the changes a
+  reviewer asked for, and so is a claim when every place is taken. Claiming again after a verdict takes the verdict back. `leave` does not:
+  it is refused for whoever asked for changes, until the review ends.
+- **It moves once everyone who claimed it has finished.** Any `request-changes`
+  sends it to the step in `to` with `holder: author`, whether or not it has what
+  the review step itself requires to end. Otherwise it goes to the
+  first other entry of `to` that is not `abandoned`, or, with too few approvals,
+  stays open to another reviewer. `set` cannot go round this, but the owner can
+  force an item to its end.
+- **Coming back** from the author's step, it is `queued` for the same reviewers.
+- **Going quiet.** A reviewer who has not finished and gives no sign for
+  `assignee_stale_after_hours` drops out, whether or not they had started. That
+  happens at the next `review` command on the item; `validate` warns when one is
+  due, or when nobody is reviewing it.
+- **Commits.** szsdlc does not watch the forge, so tell it: `--at` names a pull
+  request, always written the same way, and its commit. The first verdict or `review
+  update` says which pull requests there are. From then on a verdict names all of
+  them, and is refused for another one or for any commit but the known one.
+  After `review update` with a new commit, whoever had finished looks again, and an
+  approved item comes back to review. **Whoever pushes runs it:** until then an
+  earlier approval stands.
+- **Sent at once** and safe against races, as an assignment is. Whoever loses
+  decides again on the latest, so they still get a place if there is one.
+- **Opt-in by declaration.** The type declares `reviews`, `review_commits`,
+  `finished_by` and `worked_on_by`, as the default `work_item` and `spike` do.
 
 ### How a role signs what it writes
 

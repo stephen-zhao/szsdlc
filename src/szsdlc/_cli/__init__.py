@@ -62,6 +62,7 @@ from . import (
     validate,
     backend,
     assignee,
+    review,
     hook,
 )
 
@@ -95,6 +96,7 @@ COMMAND_MODULES = (
     validate,
     backend,
     assignee,
+    review,
     hook,
 )
 

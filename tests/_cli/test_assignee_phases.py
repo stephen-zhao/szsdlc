@@ -157,9 +157,10 @@ def test_someone_elses_step_is_not_finished_for_them(do, project):
 @pytest.mark.usefixtures("built")
 def test_the_author_is_remembered_and_gets_it_back(do, project):
     assert "no step after it is an assignee's" in take(do, "bob", code=EXIT_REFUSED)
-    do("set", "WI-0001", "status=review.active")
+    do("review", "claim", "WI-0001", "--who", "mako")
     assert now(project) == ("review.active", None, "ada")
-    assert "assigned to ada, its author" in do("set", "WI-0001", "status=revise.queued")
+    assert "assigned to ada, its author" in do("review", "verdict", "WI-0001", "request-changes", "--who", "mako",
+                                                "--at", "a/b#1@1111111")
     assert now(project) == ("revise.queued", "ada", "ada")
     take(do, "ada")
     assert "released (was ada)" in do("set", "WI-0001", "status=review.queued")

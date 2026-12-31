@@ -65,6 +65,7 @@ COMMANDS: list[tuple[str, str]] = [
     ("refresh [--force]", "take the sdlc backend's latest; sends nothing"),
     ("backend", "the sdlc backend in effect, and why"),
     ("assignee <act> <ref>", "show, set or clear who holds an item; a lock"),
+    ("review <act> <ref>", "claim, verdict, update, leave or show a review"),
 ]
 
 

@@ -46,9 +46,10 @@ def after_status_change(session: Project, entity: Entity, before: str | None) ->
     changes status cannot skip it, which is how `drop` used to leave dropped
     items scheduled (WI-0053). Who holds it follows the status too.
     """
-    from .assignee import follow_status
+    from . import assignee, review
 
-    notes = retire_from_roadmaps(session, entity) + follow_status(entity, before)
+    notes = (retire_from_roadmaps(session, entity) + assignee.follow_status(entity, before)
+             + review.follow_status(entity, before))
     if entity.type.workflow.is_terminal(before or "") and not entity.is_terminal:
         notes += reopen_notes(session, entity)
     return notes
