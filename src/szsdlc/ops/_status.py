@@ -13,20 +13,26 @@ from . import _journal, _queries
 from ._project import Project
 
 
+def unplaced_on(roadmaps: dict, entity: Entity, status: str) -> list:
+    """The roadmaps it must be put on before it can move to `status`."""
+    from ..roadmap import missing_placement
+
+    return [roadmap for roadmap in roadmaps.values()
+            if (threshold := roadmap.spec.requires_scheduling.get(entity.type.name)) is not None
+            and entity.id.text not in roadmap
+            and missing_placement(entity.type.workflow, entity.status, status, threshold)]
+
+
 def check_scheduled(session: Project, entity: Entity, status: str) -> None:
     """Refuse a move out of a step that a roadmap says must be scheduled first.
 
     Not lifted by `--force`, which is about where the work goes: the fix is one
     command, and `validate` would report the same thing as an error.
     """
-    from ..roadmap import missing_placement
     from ..workflow import command_for, step_toward
 
-    for roadmap in _queries.roadmaps(session).values():
-        threshold = roadmap.spec.requires_scheduling.get(entity.type.name)
-        if (threshold is None or entity.id.text in roadmap
-                or not missing_placement(entity.type.workflow, entity.status, status, threshold)):
-            continue
+    for roadmap in unplaced_on(_queries.roadmaps(session), entity, status):
+        threshold = roadmap.spec.requires_scheduling[entity.type.name]
         # Only from the step's last phase can it be scheduled, so get there first.
         hop = step_toward(entity, entity.type.workflow.steps[threshold].statuses[-1])
         named = f" --roadmap {roadmap.name}" if len(session.config.roadmaps) > 1 else ""

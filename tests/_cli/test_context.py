@@ -58,3 +58,5 @@ def test_an_empty_project_still_reports_its_counters(run, project):
 def test_context_counts_work_in_flight_by_phase(team):
     output = team("context")
     assert "in flight (2 queued, 3 active, 2 finished):" in output
+    team("new", "spike", "--title", "no phases", "--status", "researching")
+    assert "in flight (8, of which 2 queued, 3 active, 2 finished):" in team("context")

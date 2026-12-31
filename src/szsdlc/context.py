@@ -207,6 +207,8 @@ def render(context: Context, *, cap: int = CONTEXT_CHAR_CAP, limit: int = 8) -> 
         phases = [state.phase for e in context.in_flight
                   if (state := e.type.workflow.states.get(e.status or "")) and state.phase]
         counts = ", ".join(f"{phases.count(phase)} {phase}" for phase in PHASES if phase in phases)
+        if counts and len(phases) < len(context.in_flight):  # some are at a plain status
+            counts = f"{len(context.in_flight)}, of which {counts}"
         lines.append(f"in flight ({counts}):" if counts else "in flight:")
         shown = context.in_flight[:limit]
         # In-flight work mixes types by construction, and ids differ in width

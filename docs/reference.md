@@ -200,7 +200,9 @@ szsdlc next --who W               # what W should do: first what W holds, then w
 ```
 
 `next --who` shows what W holds even when something it depends on is not finished:
-it was started already. Dependencies hold back only what is free to take.
+it was started already. Dependencies hold back only what is free to take. So does a
+roadmap that wants an item scheduled before it goes on: `--who` and `--unassigned`
+leave the item out until it is, because `assignee set` would refuse it.
 
 The word is Jira's; the rule is stricter. An assignee is a **lock**, not a
 label: `set` is refused while someone else holds the item and is still heard

@@ -173,3 +173,49 @@ def test_one_review_after_another(make_project, capsys):
     assert (row["status"], row["reviewers"]) == ("audit.queued", [])
     do("review", "claim", "WI-0001", "--who", "rose")
     assert ids(do("next", "--who", "mako", "--review")) == []
+
+
+@pytest.fixture
+def small(make_project, capsys):
+    """WI-0001, not scheduled, in a workflow with one place to review."""
+    three = ["queued", "active", "finished"]
+    project = make_project({"entity_types": {"work_item": {"workflow": {"initial": "groom", "states": {
+        "_replace": True, "groom": {"phases": three, "to": ["build", "dropped"]},
+        "build": {"phases": three, "to": ["review", "dropped"]},
+        "review": {"phases": three[:2], "holder": "reviewers", "max_reviewers": 1, "to": ["revise", "done", "dropped"]},
+        "revise": {"phases": three, "to": ["review", "dropped"], "holder": "author"},
+        "done": {"terminal": True}, "dropped": {"terminal": True, "abandoned": True}}}}},
+        "roadmaps": {"roadmap": {"requires_scheduling": {"work_item": "groom"}}}})
+
+    def do(*argv):
+        assert main(["-C", str(project.root), *argv]) == 0, capsys.readouterr().err
+        return capsys.readouterr().out
+
+    do("new", "work_item", "--title", "Widget")
+    return do
+
+
+@pytest.mark.parametrize("asking", [["--who", "ada"], ["--unassigned"]])
+def test_what_must_be_scheduled_first_is_not_free_to_take(small, asking):
+    assert ids(small("next", *asking)) == [1]  # to groom
+    small("assignee", "set", "WI-0001", "--who", "bob")
+    small("set", "WI-0001", "status=groom.finished")
+    assert ids(small("next", *asking)) == [] and ids(small("next")) == [1]
+    small("schedule", "WI-0001", "--horizon", "now")
+    assert ids(small("next", *asking)) == [1]
+    small("assignee", "set", "WI-0001", "--who", "ada")  # as it says
+
+
+def test_a_reviewer_who_takes_over_the_work_leaves_a_place(small):
+    small("assignee", "set", "WI-0001", "--who", "bob")
+    small("set", "WI-0001", "status=groom.finished")
+    small("schedule", "WI-0001", "--horizon", "now")
+    small("assignee", "set", "WI-0001", "--who", "bob", "--step", "build")
+    small("set", "WI-0001", "status=build.finished")
+    small("review", "claim", "WI-0001", "--who", "mako")
+    small("review", "verdict", "WI-0001", "request-changes", "--who", "mako", "--at", "a/b#1@1111111")
+    small("assignee", "clear", "WI-0001", "--who", "bob")
+    small("assignee", "set", "WI-0001", "--who", "mako")
+    small("set", "WI-0001", "status=revise.finished")
+    assert ids(small("next", "--who", "rose", "--review")) == ids(small("next", "--review")) == [1]
+    small("review", "claim", "WI-0001", "--who", "rose")  # as it says
