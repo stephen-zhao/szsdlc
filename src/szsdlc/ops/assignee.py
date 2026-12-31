@@ -195,6 +195,16 @@ def _steps_after(entity: Entity) -> list[str]:
             if name != here.name and workflow.steps[name].assignable]
 
 
+def is_built(entity: Entity) -> bool:
+    """Has it left the hands of whoever built it, for a review, a fix or a merge?"""
+    state = _state(entity)
+    if state is None or state.phase is None:
+        return False
+    if entity.type.workflow.steps[state.step].holder != "assignee":
+        return True
+    return state.phase == "finished" and not _steps_after(entity)
+
+
 def is_free(entity: Entity, hours: int) -> bool:
     """Is it anybody's to take: held by nobody still heard from, and not in,
     or finished and waiting for, a step that is not an assignee's?"""

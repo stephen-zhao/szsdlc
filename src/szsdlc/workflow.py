@@ -171,14 +171,26 @@ def suggested_next(entity: Entity) -> str:
     """
     workflow = entity.type.workflow
     current = workflow.states.get(entity.status or "")
-    if current:
-        for candidate in current.to:
-            state = workflow.states.get(candidate)
-            if state is not None and not state.abandoned:
-                return candidate
-        if current.to:
-            return current.to[0]
-    return workflow.initial
+    onward = [name for name in (current.to if current else ())
+              if name in workflow.states and not workflow.states[name].abandoned]
+    if onward:
+        return _handed_over(entity, onward)
+    return current.to[0] if current and current.to else workflow.initial
+
+
+def _handed_over(entity: Entity, legal: list[str]) -> str:
+    """The first of `legal`, or its `queued` when work in hand goes to reviewers.
+
+    Whoever is working on it cannot claim the review of it. They hand it over,
+    and a reviewer claims it from there.
+    """
+    workflow = entity.type.workflow
+    here, first = workflow.states.get(entity.status or ""), workflow.states[legal[0]]
+    queued = f"{first.step}.queued"
+    if (here is not None and here.phase == "active" and here.step != first.step
+            and workflow.steps[first.step].holder == "reviewers" and queued in legal):
+        return queued
+    return legal[0]
 
 
 def step_toward(entity: Entity, target: str) -> str | None:
@@ -242,15 +254,17 @@ def check(entity: Entity, status: str, force: bool = False) -> bool:
         legal = [s for s in (here.to if here else ()) if s in step.statuses]
         raise Refused(
             f"{ref}: {status} is a step of {entity.type.name}, not a status.",
-            fix=command_for(entity, legal[0] if legal else suggested_next(entity)),
+            fix=command_for(entity, _handed_over(entity, legal) if legal else suggested_next(entity)),
             see=f"its statuses: {', '.join(step.statuses)}",
         )
 
     if status not in workflow.states:
+        here = workflow.states.get(entity.status or "")
+        onward = f"from {here.name}: {', '.join(here.to)}; " if here and here.to else ""
         raise Refused(
             f"{ref}: {status!r} is not a status of {entity.type.name}.",
             fix=command_for(entity, suggested_next(entity)),
-            see=f"statuses: {', '.join(workflow.states)}",
+            see=f"{onward}statuses: {', '.join(workflow.states)}",
         )
 
     if entity.status == status:

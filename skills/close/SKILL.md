@@ -31,12 +31,12 @@ Four questions, answered by looking rather than remembering:
 ## Transition
 
 ```bash
-szsdlc set WI-0042 status=done
+szsdlc set WI-0042 'status=?'        # names the move, and lists the legal ones
 ```
 
-Refused while checkboxes remain unticked. If the refusal is right, go finish
-the work. If the remaining tasks are genuinely not needed, delete them from
-the plan with a logged reason — do not tick them. Work that should not be
+Refused while checkboxes remain unticked. If that is right, go finish the
+work. If the remaining tasks are genuinely not needed, delete them from the
+plan with a logged reason — do not tick them. Work that should not be
 finished is abandoned instead, with the reason recorded; a refusal names the
 transitions that are legal from here.
 

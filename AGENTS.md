@@ -132,8 +132,9 @@ because a view cannot be drawn from an entity that has not arrived yet.
 Ten skills wrap judgment around these commands: `/szsdlc:capture`, `refine`,
 `spike`, `design`, `plan`, `execute`, `close`, `decide`, `roadmap`, `trace`.
 A role skill does a whole job on a loop by composing them:
-`/szsdlc:role-engineer` claims ready work in a scope and ships it.
-`execute`, `close` and `role-engineer` are invoked explicitly rather than on
+`/szsdlc:role-engineer` takes free work in a scope and ships it, and
+`/szsdlc:role-reviewer` reviews what others finished and records a verdict.
+`execute`, `close` and the roles are invoked explicitly rather than on
 your own initiative, because each writes to the project and to the codebase.
 Every role acts under a name of its own (`as=<name>`, passed as `--who`), so
 two agents never collide as one holder. It signs what it posts with that name,

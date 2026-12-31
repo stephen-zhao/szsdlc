@@ -179,6 +179,10 @@ def test_an_illegal_move_is_refused_with_a_fix(run, designing, target, why):
     assert designing.status() == "design.active"
 
 
+def test_an_unknown_status_is_answered_with_every_legal_move(run, designing):
+    assert "See: from design.active: design.finished, dropped; statuses: idea, " in refused(run, "?")
+
+
 def test_a_step_name_is_answered_with_the_status_to_use(run, designing):
     designing.write("design.md")
     designing("design.finished")
