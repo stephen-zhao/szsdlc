@@ -319,7 +319,7 @@ other's pull requests there.
   approved item comes back to review. **Whoever pushes runs it:** until then an
   earlier approval stands.
 - **What to review next.** `next --who W --review` lists the reviews W has to finish,
-  then the items W could claim: not W's own work, and with a place left. Unfinished
+  then the items W could claim: nothing W worked on, and with a place left. Unfinished
   dependencies do not hide them.
 - **Sent at once** and safe against races, as an assignment is. Whoever loses
   decides again on the latest, so they still get a place if there is one.
