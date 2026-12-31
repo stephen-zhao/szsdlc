@@ -337,20 +337,10 @@ def did_the_work(entity: Entity, who: str) -> bool:
     return who in (listed if isinstance(listed, list) else ())
 
 
-def _is_execution(entity: Entity, status: str) -> bool:
-    """Is `status` in an assignee's step that a review follows?
-
-    Not in one that is the author's: that is where a review sends it back.
-    """
-    workflow = entity.type.workflow
-    step = workflow.step_of(status)
-    return (step is not None and step.holder == "assignee"
-            and any(workflow.steps[name].holder == "reviewers" for name in step.to))
-
-
 def _remember_worker(entity: Entity, status: str) -> None:
-    """Add the holder to those who executed it, if `status` is in that step; finished or not."""
-    if _is_execution(entity, status) and (who := holder(entity)) is not None:
+    """Add the holder to those who executed it, if `status` is in such a step; finished or not."""
+    step = entity.type.workflow.step_of(status)
+    if step is not None and step.name in entity.type.workflow.execution and (who := holder(entity)) is not None:
         listed = entity.field(WORKERS) if WORKERS in entity.type.fields else None
         them = listed if isinstance(listed, list) else []
         if who not in them:

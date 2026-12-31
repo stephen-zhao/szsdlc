@@ -2,7 +2,7 @@
 
 For a workflow with a step whose `holder` is `reviewers`. Several may review
 one item, up to the step's `max_reviewers`, each with a heartbeat and a verdict
-of their own. Whoever worked on it may not. Verdicts are kept here because
+of their own. Whoever executed it may not. Verdicts are kept here because
 agents that share one forge account cannot approve each other's work there.
 
 The item moves once everyone who claimed it has finished: to its author's step
@@ -435,7 +435,7 @@ def review_claim(params: ReviewClaimParams, project: Project) -> ReviewResult:
     def decide(project: Project, entity: Entity) -> list[str]:
         ref = entity.id.text
         if holding.did_the_work(entity, who):
-            raise Refused(f"{ref}: {who} worked on it, so somebody else reviews it.",
+            raise Refused(f"{ref}: {who} executed it, so somebody else reviews it.",
                           fix=f"szsdlc review claim {ref} --who <another name>")
         step = _to_review(entity, params, who)
         if _here(entity) is None:

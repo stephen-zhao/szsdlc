@@ -105,7 +105,7 @@ def test_reviewers_up_to_the_most_allowed(do):
 
 
 def test_nobody_reviews_their_own_work(do):
-    assert "ada worked on it" in claim(do, "ada", code=EXIT_REFUSED)
+    assert "ada executed it" in claim(do, "ada", code=EXIT_REFUSED)
     assert now(do) == ("build.finished", {})
 
 
@@ -118,7 +118,7 @@ def test_the_execution_stays_its_assignees_after_a_revision(do):
     do("assignee", "clear", "WI-0001", "--who", "bob")
     do("assignee", "set", "WI-0001", "--who", "cy")
     do("set", "WI-0001", "status=review.queued")
-    assert "ada worked on it" in claim(do, "ada", code=EXIT_REFUSED)
+    assert "ada executed it" in claim(do, "ada", code=EXIT_REFUSED)
     claim(do, "cy")
     assert now(do) == ("review.active", {"mako": "queued", "cy": "active"})
 
@@ -138,7 +138,18 @@ def test_everyone_who_had_it_in_execution_is_kept_out(make):
     do("assignee", "set", "WI-0001", "--who", "cy")
     do("set", "WI-0001", "status=build.finished")
     for who in ("ada", "rose", "cy"):
-        assert f"{who} worked on it" in claim(do, who, code=EXIT_REFUSED)
+        assert f"{who} executed it" in claim(do, who, code=EXIT_REFUSED)
+    claim(do, "bob")
+
+
+@pytest.mark.parametrize("between", [
+    {"built": {"to": ["review", "dropped"]}},
+    {"built": {"phases": ["queued"], "to": ["review", "dropped"], "holder": "owner"}},
+])
+def test_what_lies_between_the_execution_and_the_review_hides_nobody(make, between):
+    do = make(build={**STATES["build"], "to": ["built", "dropped"]}, **between)
+    do("set", "WI-0001", "status=built" if "phases" not in between["built"] else "status=built.queued")
+    assert "ada executed it" in claim(do, "ada", code=EXIT_REFUSED)
     claim(do, "bob")
 
 
@@ -417,6 +428,7 @@ def test_show(do):
     ({"review": {**STATES["review"], "to": ["revise", "dropped"]}, "build": {
         **STATES["build"], "to": ["review", "merge", "dropped"]}}, "once it is approved"),
     ({"build": {**STATES["build"], "max_reviewers": 1}}, "build.max_reviewers"),
+    ({"build": {"to": ["review", "dropped"]}}, "whoever did the work could review it"),
 ])
 def test_a_review_that_leads_nowhere_is_refused(make_project, changes, says):
     with pytest.raises(ConfigError) as excinfo:

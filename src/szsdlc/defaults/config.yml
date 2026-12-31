@@ -208,7 +208,7 @@ entity_types:
       executed_by:
         type: array
         required: false
-        description: Everyone who has had it in work in the step that a review follows. None of them may review it. Written with the status.
+        description: Everyone who has had it in execution, the last assignee's step before a review. None of them may review it. Written with the status.
       reviews:
         type: array
         required: false
@@ -284,7 +284,7 @@ entity_types:
       executed_by:
         type: array
         required: false
-        description: Everyone who has had it in work in the step that a review follows. None of them may review it. Written with the status.
+        description: Everyone who has had it in execution, the last assignee's step before a review. None of them may review it. Written with the status.
       reviews:
         type: array
         required: false
