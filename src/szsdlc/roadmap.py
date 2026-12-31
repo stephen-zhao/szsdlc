@@ -102,10 +102,12 @@ def missing_placement(workflow: Workflow, before: str | None, after: str,
     """Does this move take an entity out of a step it must be scheduled to leave?
 
     Only for a step with phases. A flat threshold is a status one is allowed to
-    be at unscheduled, for as long as `validate` is left to say so.
+    be at unscheduled, for as long as `validate` is left to say so. And only a
+    move out of the step: one onto a branch round it could never be made, since
+    an item is not scheduled before it reaches the step.
     """
-    return (workflow.phased(threshold) is not None and not workflow.is_terminal(after)
-            and has_reached(workflow, before, threshold) is False
+    step = workflow.phased(threshold)
+    return (step is not None and before in step.statuses and not workflow.is_terminal(after)
             and bool(has_reached(workflow, after, threshold)))
 
 

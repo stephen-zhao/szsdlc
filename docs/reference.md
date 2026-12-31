@@ -364,6 +364,9 @@ Labels are for display. Commands, filters and files use the status.
   be scheduled from the step's last phase, and `set` refuses to take it out of
   the step until it is, with `--force` or without.
 
+Adding `phases` to a status that items are already in renames it, so `validate`
+reports them. Move each with `set <ref> status=<step>.<phase> --force --reason ..`.
+
 An entry without `phases` is a plain status, and nothing about it changes. The
 shipped workflows have none.
 

@@ -7,8 +7,10 @@ import pytest
 from szsdlc import config as C
 from szsdlc.cli import main
 from szsdlc.errors import ConfigError
+from szsdlc.graph import Graph
 from szsdlc.model import load_all
 from szsdlc.roadmap import has_reached
+from szsdlc.validate import uncovered_definitions
 
 #: The pipeline ADR-0006 describes, with the way back from `execute` to `design`
 #: that the shipped workflow has too.
@@ -214,6 +216,11 @@ def test_an_item_cannot_leave_the_step_unscheduled(run, item):
     item("design.active")
 
 
+def test_a_branch_round_the_step_does_not_need_it(make_project, run, item, project):
+    make_project(pipeline(idea={"to": ["groom", "quick", "dropped"]}, quick={"to": ["done", "dropped"]}))
+    item("quick")
+
+
 def test_validate_reports_an_item_taken_off_after_it_left(run, designing):
     run("unschedule", "WI-0001")
     code, output, _ = run("validate")
@@ -236,6 +243,15 @@ def test_validate_reports_an_item_taken_off_after_it_left(run, designing):
 ])
 def test_a_way_back_does_not_undo_having_left_a_step(project, status, threshold, expected):
     assert has_reached(project.type_for("work_item").workflow, status, threshold) is expected
+
+
+def test_a_definition_is_not_settled_while_its_last_step_is_under_way(make_project, write_entity):
+    states = {"draft": {"to": ["agree"]}, "agree": {"phases": ["queued", "active"], "to": ["retired"]},
+              "retired": {"terminal": True}}
+    config = make_project({"entity_types": {"requirement": {"workflow": {
+        "initial": "draft", "states": {"_replace": True, **states}}}}})
+    write_entity("requirement", 1, "title: R\nstatus: agree.active\nopened: 2026-08-16\n")
+    assert not uncovered_definitions(load_all(config), Graph(config, load_all(config)))
 
 
 def test_a_flat_workflow_with_a_way_back_to_its_threshold(make_project):
