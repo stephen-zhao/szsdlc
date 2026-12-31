@@ -2,7 +2,7 @@
 
 For a workflow with a step whose `holder` is `reviewers`. Several may review
 one item, up to the step's `max_reviewers`, each with a heartbeat and a verdict
-of their own. Whoever finished the work may not. Verdicts are kept here because
+of their own. Whoever worked on it may not. Verdicts are kept here because
 agents that share one forge account cannot approve each other's work there.
 
 The item moves once everyone who claimed it has finished: to its author's step
@@ -116,7 +116,7 @@ class Reviewer(Data):
 class ReviewResult(Data):
     id: str
     status: str | None
-    #: Whose work it is, who may not review it.
+    #: Whose work it is: who last finished a step of it.
     author: str | None
     reviewers: tuple[Reviewer, ...]
     #: What an approval covers, one `<pr>@<sha>` each.
@@ -261,8 +261,8 @@ def follow_status(entity: Entity, before: str | None) -> list[str]:
         return []
     if step is None:  # whoever went quiet does not come back with it
         return _drop_quiet(entity) if left is not None and left.holder == "reviewers" else []
-    past, author = reviewers(entity), holding._text(entity, holding.AUTHOR)
-    them = _again([r for r in past if r.who != author and r.step in (None, step.name)])
+    past = reviewers(entity)
+    them = _again([r for r in past if not holding.did_the_work(entity, r.who) and r.step in (None, step.name)])
     if past:
         _write(entity, them)
     if them:
@@ -402,8 +402,8 @@ def review_claim(params: ReviewClaimParams, project: Project) -> ReviewResult:
 
     def decide(project: Project, entity: Entity) -> list[str]:
         ref = entity.id.text
-        if who == holding._text(entity, holding.AUTHOR):
-            raise Refused(f"{ref}: {who} did the work, so somebody else reviews it.",
+        if holding.did_the_work(entity, who):
+            raise Refused(f"{ref}: {who} worked on it, so somebody else reviews it.",
                           fix=f"szsdlc review claim {ref} --who <another name>")
         step = _to_review(entity, params, who)
         if _here(entity) is None:
