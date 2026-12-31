@@ -40,7 +40,7 @@ rem `/plugin update` writes code that nothing ever runs.
 if exist "%VENV_PATH%\Scripts\python.exe" (
     set "CURRENT_STAMP="
     if exist "%STAMP_FILE_PATH%" set /p CURRENT_STAMP=<"%STAMP_FILE_PATH%"
-    if not "!CURRENT_STAMP!"=="!EXPECTED_STAMP!" (
+    if "!CURRENT_STAMP!"=="" (
         "%VENV_PATH%\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check --upgrade "%PLUGIN_ROOT_PATH%" >nul 2>&1
         if !ERRORLEVEL!==0 (
             >"%STAMP_FILE_PATH%" echo !EXPECTED_STAMP!
