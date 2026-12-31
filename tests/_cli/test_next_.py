@@ -91,12 +91,12 @@ def test_next_shows_what_one_has_and_what_is_up_for_review_though_blocked(team):
     assert ids(team("next", "--who", "mako", "--review")) == [4, 3]
 
 
-def test_nobody_is_offered_the_review_of_what_they_worked_on(team):
-    """bob designed it and ada built it; only the last of them is its author."""
+def test_nobody_is_offered_the_review_of_what_they_executed(team):
+    """bob designed it and ada built it."""
     team("assignee", "set", "WI-0009", "--who", "ada", "--step", team.at("build"))
     team("set", "WI-0009", f"status={team.at('build.finished')}")
     offered = {who: 9 in ids(team("next", "--who", who, "--review")) for who in ("ada", "bob", "mako")}
-    assert offered == {"ada": False, "bob": False, "mako": True}
+    assert offered == {"ada": False, "bob": True, "mako": True}
 
 
 def test_a_finished_review_is_no_longer_the_reviewers_to_do(team):
@@ -206,7 +206,7 @@ def test_what_must_be_scheduled_first_is_not_free_to_take(small, asking):
     small("assignee", "set", "WI-0001", "--who", "ada")  # as it says
 
 
-def test_a_reviewer_who_takes_over_the_work_leaves_a_place(small):
+def test_a_reviewer_who_makes_the_changes_keeps_the_place(small):
     small("assignee", "set", "WI-0001", "--who", "bob")
     small("set", "WI-0001", "status=groom.finished")
     small("schedule", "WI-0001", "--horizon", "now")
@@ -217,5 +217,6 @@ def test_a_reviewer_who_takes_over_the_work_leaves_a_place(small):
     small("assignee", "clear", "WI-0001", "--who", "bob")
     small("assignee", "set", "WI-0001", "--who", "mako")
     small("set", "WI-0001", "status=revise.finished")
-    assert ids(small("next", "--who", "rose", "--review")) == ids(small("next", "--review")) == [1]
-    small("review", "claim", "WI-0001", "--who", "rose")  # as it says
+    assert ids(small("next", "--who", "rose", "--review")) == []
+    assert ids(small("next", "--who", "mako", "--review")) == [1]
+    small("review", "claim", "WI-0001", "--who", "mako")  # as it says

@@ -216,7 +216,7 @@ def is_open_to(entity: Entity, who: str | None) -> bool:
         them = [r for r in them if not _is_quiet(r, entity.config.assignee_stale_after_hours)]
     for step in _steps_to_claim(entity):
         # On coming back, the places are first of all for those who had them,
-        # but for whoever has worked on it since: they lose theirs.
+        # but for whoever has executed it since: they lose theirs.
         taken = [r.who for r in them if r.step in (None, step.name) and not holding.did_the_work(entity, r.who)]
         if (here is None) if who in taken else len(taken) < step.max_reviewers:
             return True

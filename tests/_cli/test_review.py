@@ -109,31 +109,36 @@ def test_nobody_reviews_their_own_work(do):
     assert now(do) == ("build.finished", {})
 
 
-def test_nor_does_anyone_who_had_a_hand_in_it(do):
+def test_the_execution_stays_its_assignees_after_a_revision(do):
     """ada built it. bob starts on the changes and lets go, and cy finishes them."""
-    claim(do, "mako", "rose")
-    verdict(do, "mako", "request-changes")
-    verdict(do, "rose", "request-changes")
-    do("assignee", "clear", "WI-0001", "--who", "ada")
-    for who in ("bob", "rose", "cy"):  # rose takes a hand in it too, and loses the place
-        do("assignee", "set", "WI-0001", "--who", who)
-        if who != "cy":
-            do("assignee", "clear", "WI-0001", "--who", who)
-    do("set", "WI-0001", "status=review.queued")
-    assert now(do) == ("review.queued", {"mako": "queued"})
-    for who in ("ada", "bob", "rose", "cy"):
-        assert f"{who} worked on it" in claim(do, who, code=EXIT_REFUSED)
-    claim(do, "dee")
-
-
-def test_having_it_queued_is_not_working_on_it(do):
     claim(do, "mako")
     verdict(do, "mako", "request-changes")
     do("assignee", "clear", "WI-0001", "--who", "ada")
+    do("assignee", "set", "WI-0001", "--who", "bob")
+    do("assignee", "clear", "WI-0001", "--who", "bob")
+    do("assignee", "set", "WI-0001", "--who", "cy")
+    do("set", "WI-0001", "status=review.queued")
+    assert "ada worked on it" in claim(do, "ada", code=EXIT_REFUSED)
+    claim(do, "cy")
+    assert now(do) == ("review.active", {"mako": "queued", "cy": "active"})
+
+
+def test_everyone_who_had_it_in_execution_is_kept_out(make):
+    """Sent back to be built again, by a reviewer who then lets go; bob only has it queued."""
+    do = make(revise={**STATES["revise"], "to": ["review", "build", "dropped"]})
+    claim(do, "mako", "rose")
+    for who in ("mako", "rose"):
+        verdict(do, who, "request-changes")
+    do("assignee", "clear", "WI-0001", "--who", "ada")
+    do("assignee", "set", "WI-0001", "--who", "rose")
+    do("assignee", "set", "WI-0001", "--who", "rose", "--step", "build")
+    do("assignee", "clear", "WI-0001", "--who", "rose")
     do("assignee", "set", "WI-0001", "--who", "bob", "--queue")
     do("assignee", "clear", "WI-0001", "--who", "bob")
-    do("assignee", "set", "WI-0001", "--who", "ada")
-    do("set", "WI-0001", "status=review.queued")
+    do("assignee", "set", "WI-0001", "--who", "cy")
+    do("set", "WI-0001", "status=build.finished")
+    for who in ("ada", "rose", "cy"):
+        assert f"{who} worked on it" in claim(do, who, code=EXIT_REFUSED)
     claim(do, "bob")
 
 
