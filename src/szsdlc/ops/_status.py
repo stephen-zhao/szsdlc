@@ -7,10 +7,31 @@ import shlex
 from collections.abc import Sequence
 from typing import Any
 
-from ..errors import BadInput, SzsdlcError
+from ..errors import BadInput, Refused, SzsdlcError
 from ..model import Entity
 from . import _journal, _queries
 from ._project import Project
+
+
+def check_scheduled(session: Project, entity: Entity, status: str) -> None:
+    """Refuse a move out of a step that a roadmap says must be scheduled first.
+
+    Not lifted by `--force`, which is about where the work goes: the fix is one
+    command, and `validate` would report the same thing as an error.
+    """
+    from ..roadmap import missing_placement
+
+    for roadmap in _queries.roadmaps(session).values():
+        threshold = roadmap.spec.requires_scheduling.get(entity.type.name)
+        if (threshold is None or entity.id.text in roadmap
+                or not missing_placement(entity.type.workflow, entity.status, status, threshold)):
+            continue
+        named = f" --roadmap {roadmap.name}" if len(session.config.roadmaps) > 1 else ""
+        raise Refused(
+            f"{entity.id.text}: status {entity.status} → {status} blocked, "
+            f"{entity.type.name} must be scheduled before it leaves {threshold}.",
+            fix=f"szsdlc schedule {entity.id.text} --horizon {roadmap.spec.horizons[-1]}{named}",
+        )
 
 
 def after_status_change(session: Project, entity: Entity, was_terminal: bool) -> list[str]:

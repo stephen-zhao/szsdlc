@@ -2,7 +2,9 @@
 
 A gate is checked on *entering* a status, so the requirement lives in one place
 — the state being entered — rather than being restated on every transition into
-it. Two gates ship: an artifact must exist and be non-empty, and every checkbox
+it. The exception is a step with phases and no `finished` one: there is no
+status that means it is done, so its gates are checked on the way out. Two
+gates ship: an artifact must exist and be non-empty, and every checkbox
 in the progress artifact must be ticked.
 
 Every refusal here has to end in something the caller can run, because an agent
@@ -15,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .config import State
+from .config import State, Step
 from .errors import Refused
 from .model import Entity
 
@@ -57,12 +59,30 @@ class Gate:
 def unmet_gates(entity: Entity, status: str) -> list[Gate]:
     """Which entry conditions of `status` this entity does not yet meet."""
     state: State | None = entity.type.workflow.states.get(status)
-    if state is None:
-        return []
+    return _unmet(entity, state) if state is not None else []
 
+
+def gates_between(entity: Entity, status: str) -> list[Gate]:
+    """What stops this entity moving to `status`: that status's own gates, and
+    those of the step it would leave, where they are checked on leaving.
+
+    Only a move the workflow lists finishes the step. Dropping the work does
+    not, and nor does forcing it somewhere else, so neither has to meet them.
+    """
+    workflow = entity.type.workflow
+    step, target = workflow.step_of(entity.status), workflow.states.get(status)
+    gates = unmet_gates(entity, status)
+    if (step is not None and target is not None and step.gated_on_leaving
+            and target.step != step.name and not target.abandoned
+            and workflow.can_move(entity.status or "", status)):
+        gates = _unmet(entity, step) + gates
+    return gates
+
+
+def _unmet(entity: Entity, required: State | Step) -> list[Gate]:
     gates: list[Gate] = []
 
-    for artifact in state.requires_artifact:
+    for artifact in required.requires_artifact:
         if entity.has_artifact(artifact):
             continue
         path = entity.artifact_path(artifact)
@@ -82,7 +102,7 @@ def unmet_gates(entity: Entity, status: str) -> list[Gate]:
             prefer_remedy=True,
         ))
 
-    if state.requires_tasks_complete:
+    if required.requires_tasks_complete:
         progress = entity.progress
         if progress is None:
             gates.append(Gate(
@@ -129,7 +149,7 @@ def _alternative(entity: Entity, blocked: str) -> str | None:
         state = workflow.states.get(candidate)
         if candidate == blocked or state is None or state.abandoned:
             continue
-        if not unmet_gates(entity, candidate):
+        if not gates_between(entity, candidate):
             return candidate
     return None
 
@@ -197,6 +217,15 @@ def check(entity: Entity, status: str, force: bool = False) -> bool:
     workflow = entity.type.workflow
     ref = entity.id.text
 
+    if (step := workflow.phased(status)) is not None:
+        here = workflow.states.get(entity.status or "")
+        legal = [s for s in (here.to if here else ()) if s in step.statuses]
+        raise Refused(
+            f"{ref}: {status} is a step of {entity.type.name}, not a status.",
+            fix=f"szsdlc set {ref} status={legal[0] if legal else suggested_next(entity)}",
+            see=f"its statuses: {', '.join(step.statuses)}",
+        )
+
     if status not in workflow.states:
         raise Refused(
             f"{ref}: {status!r} is not a status of {entity.type.name}.",
@@ -236,7 +265,7 @@ def check(entity: Entity, status: str, force: bool = False) -> bool:
                      else f"{entity.status} is terminal"),
             )
 
-    gates = unmet_gates(entity, status)
+    gates = gates_between(entity, status)
     if gates:
         # Under --force the caller has already said where the work goes, so
         # "move somewhere else instead" is not a fix; only the gate's remedy is.

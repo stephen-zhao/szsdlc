@@ -303,12 +303,16 @@
     },
 
     "workflow": {
-      "description": "The states this type may hold and the moves between them. A status outside this graph still loads — a hand-edited file must be readable — but `set` refuses to create one.",
+      "description": "The steps this type goes through and the moves between them. Each entry of `states` is a step: with `phases` its statuses are `<step>.<phase>`, without them it is one plain status. A status outside this graph still loads — a hand-edited file must be readable — but `set` refuses to create one.",
       "type": "object",
       "additionalProperties": false,
       "required": ["initial", "states"],
       "properties": {
-        "initial": { "type": "string", "minLength": 1 },
+        "initial": {
+          "description": "The entry of `states` a new entity starts in; at its first phase, if it has phases.",
+          "type": "string",
+          "minLength": 1
+        },
         "states": {
           "type": "object",
           "minProperties": 1,
@@ -323,10 +327,26 @@
       "additionalProperties": false,
       "properties": {
         "to": {
-          "description": "States reachable from here.",
+          "description": "The entries of `states` that may follow this one. A step with phases is left from its last phase, except to an abandoned state, which is open from any.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
           "uniqueItems": true
+        },
+        "phases": {
+          "description": "Splits this step into statuses, always gone through in this order: `queued` (someone has it and has not started), `active` (someone is working on it), `finished` (nobody has it and the next step is open).",
+          "type": "array",
+          "items": { "enum": ["queued", "active", "finished"] },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "labels": {
+          "description": "What to show people for the phases, such as `designing` and `designed`. Without one it is the plain form, `design · active`. `queued` is always `To design`.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": { "type": "string", "minLength": 1 },
+            "finished": { "type": "string", "minLength": 1 }
+          }
         },
         "terminal": {
           "description": "Work here is finished. Terminal entities leave `next` and the roadmap.",
@@ -337,13 +357,13 @@
           "type": "boolean"
         },
         "requires_artifact": {
-          "description": "Gate checked on ENTERING this state: each named artifact must exist and be non-empty.",
+          "description": "Gate checked on ENTERING this state: each named artifact must exist and be non-empty. With phases it is checked on entering `finished`, or on leaving the step if it has no such phase.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
           "uniqueItems": true
         },
         "requires_tasks_complete": {
-          "description": "Gate checked on ENTERING this state: every checkbox in progress_artifact is ticked.",
+          "description": "Gate checked at the same moment as requires_artifact: every checkbox in progress_artifact is ticked.",
           "type": "boolean"
         },
         "description": { "type": "string" }
@@ -420,7 +440,7 @@
           "uniqueItems": true
         },
         "requires_scheduling": {
-          "description": "type name -> the status at which an entity of that type must appear on this roadmap. Per-roadmap, so a per-epic roadmap can demand nothing while the global one demands everything ready.",
+          "description": "type name -> the status at which an entity of that type must appear on this roadmap, or a step with phases, which it may not leave until it does. Per-roadmap, so a per-epic roadmap can demand nothing while the global one demands everything ready.",
           "type": "object",
           "propertyNames": { "$ref": "#/$defs/identifier" },
           "additionalProperties": { "type": "string", "minLength": 1 }
