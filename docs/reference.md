@@ -303,8 +303,9 @@ other's pull requests there.
   happens at the next `review` command on the item; `validate` warns when one is
   due, or when nobody is reviewing it.
 - **Commits.** szsdlc does not watch the forge, so tell it: `--at` names a pull
-  request, always written the same way, and its commit. A verdict names one for
-  every pull request known, and is refused for any other commit than the known one.
+  request, always written the same way, and its commit. The first verdict or `review
+  update` says which pull requests there are. From then on a verdict names all of
+  them, and is refused for another one or for any commit but the known one.
   After `review update` with a new commit, whoever had finished looks again, and an
   approved item comes back to review. **Whoever pushes runs it:** until then an
   earlier approval stands.

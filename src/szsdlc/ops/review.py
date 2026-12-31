@@ -107,6 +107,8 @@ class Reviewer(Data):
     phase: str
     #: The last heartbeat, UTC to the minute.
     seen: str | None = None
+    #: The step they review it in: a workflow may have more than one.
+    step: str | None = None
     verdict: str | None = None
 
 
@@ -141,8 +143,9 @@ def reviewers(entity: Entity) -> list[Reviewer]:
         if isinstance(raw, dict) and raw.get("who"):
             verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else None
             phase = "finished" if verdict else "active" if raw.get("phase") == "active" else "queued"
-            seen = raw.get("seen")
-            found.append(Reviewer(str(raw["who"]), phase, str(seen) if seen else None, verdict))
+            seen, step = raw.get("seen"), raw.get("step")
+            found.append(Reviewer(str(raw["who"]), phase, str(seen) if seen else None,
+                                  str(step) if step else None, verdict))
     return found
 
 
@@ -188,12 +191,16 @@ def _steps(entity: Entity) -> list[Step]:
     return steps
 
 
-def unmet_approval(entity: Entity, step: Step) -> list[Gate]:
-    """What a review still wants before the item goes on."""
+def unmet_verdicts(entity: Entity, step: Step, to_author: bool) -> list[Gate]:
+    """What a review still wants before the item goes on, or back to its author."""
     ref = entity.id.text
     if waiting := _waiting_for(entity):
         return [Gate(f"{', '.join(waiting)} has not finished reviewing it", f"szsdlc review show {ref}", True)]
-    if against := [r.who for r in reviewers(entity) if r.verdict == CHANGES]:
+    against = [r.who for r in reviewers(entity) if r.verdict == CHANGES]
+    if to_author:
+        return [] if against else [
+            Gate("no reviewer has asked for changes", f"szsdlc review claim {ref} --who <name>", True)]
+    if against:
         target = entity.type.workflow.after_review(step, changes=True)
         return [Gate(f"{', '.join(against)} asked for changes", f"szsdlc set {ref} status={target}", True)]
     count = _approvals(entity)
@@ -244,31 +251,31 @@ def _put(entity: Entity, mine: Reviewer) -> None:
 def _again(them: list[Reviewer]) -> list[Reviewer]:
     """Each has it to look at again, from now."""
     now = holding._stamp(holding._now())
-    return [Reviewer(r.who, "queued", now) for r in them]
+    return [Reviewer(r.who, "queued", now, r.step) for r in them]
 
 
 def follow_status(entity: Entity, before: str | None) -> list[str]:
     """An item that comes back for review goes to the same reviewers."""
     step, left = _here(entity), entity.type.workflow.step_of(before)
-    if step is None or (left is not None and left.name == step.name):
+    if left is not None and step is not None and left.name == step.name:
         return []
-    # Straight from another review, it is somebody else's turn.
-    past = [] if left is not None and left.holder == "reviewers" else reviewers(entity)
-    author = holding._text(entity, holding.AUTHOR)
-    them = _again([r for r in past if r.who != author])
-    if past or reviewers(entity):
+    if step is None:  # whoever went quiet does not come back with it
+        return _drop_quiet(entity) if left is not None and left.holder == "reviewers" else []
+    past, author = reviewers(entity), holding._text(entity, holding.AUTHOR)
+    them = _again([r for r in past if r.who != author and r.step in (None, step.name)])
+    if past:
         _write(entity, them)
     if them:
         return [f"back to {', '.join(r.who for r in them)}"]
     return [f"open to reviewers — szsdlc review claim {entity.id.text} --who <name>"]
 
 
-def _drop_quiet(entity: Entity, but: str | None) -> list[str]:
+def _drop_quiet(entity: Entity, but: str | None = None) -> list[str]:
     """Reviewers who have gone quiet lose their place; the caller is not quiet."""
     hours = entity.config.assignee_stale_after_hours
     them = reviewers(entity)
     quiet = [r for r in them if r.who != but and _is_quiet(r, hours)]
-    if not quiet or _here(entity) is None:
+    if not quiet:
         return []
     _write(entity, [r for r in them if r not in quiet])
     return [f"{r.who} dropped out (no heartbeat for over {hours}h)" for r in quiet]
@@ -337,7 +344,7 @@ def _merge(known: dict[str, str], at: dict[str, str]) -> tuple[dict[str, str], b
 
 
 def _result(entity: Entity, notes: list[str] | None = None, before: str | None = None) -> ReviewResult:
-    step = _here(entity) or _steps(entity)[0]
+    step = _here(entity) or _reviewed_in(entity) or _steps(entity)[0]
     return ReviewResult(
         entity.id.text, entity.status, holding._text(entity, holding.AUTHOR), tuple(reviewers(entity)),
         tuple(f"{pr}@{sha}" for pr, sha in commits(entity).items()),
@@ -362,7 +369,7 @@ def _change(params: Any, project: Project, reason: str,
         if entity.is_terminal:
             raise Refused(f"{ref} is {entity.status}; there is nothing left to review.", fix=f"szsdlc show {ref}")
         before = entity.status
-        notes = _drop_quiet(entity, but=who)
+        notes = _drop_quiet(entity, but=who) if _here(entity) is not None else []
         notes += decide(project, entity)
         for note in notes:  # only now: a refusal above has changed nothing
             _journal.append_journal(entity, f"review: {note}")
@@ -406,7 +413,7 @@ def review_claim(params: ReviewClaimParams, project: Project) -> ReviewResult:
             raise Refused(f"{ref}: {', '.join(them)} already {'have' if len(them) > 1 else 'has'} it, "
                           f"and {step.name} takes {step.max_reviewers}.", fix=f"szsdlc review show {ref}")
         mine = them.get(who)
-        _put(entity, Reviewer(who, "active", holding._stamp(holding._now())))
+        _put(entity, Reviewer(who, "active", holding._stamp(holding._now()), step.name))
         if mine is not None and mine.phase == "active":
             return []
         return [f"{who} is reviewing it" + (f", taking back {mine.verdict}" if mine and mine.verdict else "")]
@@ -458,7 +465,8 @@ def review_verdict(params: ReviewVerdictParams, project: Project) -> ReviewResul
                 + " ".join(f"--at {shlex.quote(f'{pr}@{sha}')}" for pr, sha in named.items()))
 
     def decide(project: Project, entity: Entity) -> list[str]:
-        if _here(entity) is None:
+        step = _here(entity)
+        if step is None:
             raise Refused(f"{ref} is {entity.status}, not in review.", fix=f"szsdlc review show {ref}")
         if who not in [r.who for r in reviewers(entity)]:
             raise Refused(f"{ref}: {who} is not reviewing it.",
@@ -468,17 +476,16 @@ def review_verdict(params: ReviewVerdictParams, project: Project) -> ReviewResul
             raise BadInput(f"{ref}: say which commit of {', '.join(missing)} the verdict covers.",
                            fix=f"rerun with every commit you reviewed: {rerun(entity)}")
         for pr, sha in at.items():
-            if pr in known and not _same(known[pr], sha):
+            told = f"szsdlc review update {ref} --at {shlex.quote(f'{pr}@{sha}')}"
+            if known and pr not in known:
+                raise Refused(f"{ref}: {pr} is not one of its pull requests.", fix=told,
+                              see=f"known: {', '.join(known)}")
+            if known and not _same(known[pr], sha):
                 raise Refused(f"{ref}: {pr} is at {known[pr][:12]}, and the verdict covers {sha[:12]}.",
                               fix=f"review what changed since, then: {rerun(entity)}",
-                              see=f"if {pr} is really at {sha[:12]}: szsdlc review update {ref} "
-                                  f"--at {shlex.quote(f'{pr}@{sha}')}")
-        merged, new = _merge(known, at)
-        if new:  # a pull request the others have not seen
-            _write(entity, [r if r.phase != "finished" else _again([r])[0] for r in reviewers(entity)], merged)
-        else:
-            _write(entity, at=merged)
-        _put(entity, Reviewer(who, "finished", holding._stamp(holding._now()), params.verdict))
+                              see=f"if {pr} is really at {sha[:12]}: {told}")
+        _write(entity, at=_merge(known, at)[0])
+        _put(entity, Reviewer(who, "finished", holding._stamp(holding._now()), step.name, params.verdict))
         covered = ", ".join(f"{pr}@{sha[:12]}" for pr, sha in at.items())
         return [f"{params.verdict} by {who} ({covered})"]
 
@@ -510,7 +517,7 @@ def review_update(params: ReviewUpdateParams, project: Project) -> ReviewResult:
         them = reviewers(entity)
         if _here(entity) is not None:
             _write(entity, [r if r.phase != "finished" else _again([r])[0] for r in them])
-        elif them and (step := _approved_in(entity)) is not None:
+        elif (step := _approved_in(entity)) is not None:
             before = entity.status
             entity.set_status(f"{step.name}.queued")  # no move of the workflow's: the approval is void
             notes += _status.after_status_change(project, entity, before)
@@ -519,10 +526,17 @@ def review_update(params: ReviewUpdateParams, project: Project) -> ReviewResult:
     return _change(params, project, "review", decide)
 
 
+def _reviewed_in(entity: Entity) -> Step | None:
+    """The step its reviewers had it in, or None."""
+    named = {r.step for r in reviewers(entity)}
+    return next((step for step in _steps(entity) if step.name in named), None)
+
+
 def _approved_in(entity: Entity) -> Step | None:
     """The review whose approval brought it to where it is, or None."""
-    workflow = entity.type.workflow
-    return next((step for step in _steps(entity) if workflow.after_review(step, changes=False) == entity.status), None)
+    step = _reviewed_in(entity)
+    approved = step is not None and entity.type.workflow.after_review(step, changes=False) == entity.status
+    return step if approved else None
 
 
 @operation("review_leave", params=ReviewLeaveParams, result=ReviewResult, kind="mutation")
@@ -535,6 +549,9 @@ def review_leave(params: ReviewLeaveParams, project: Project) -> ReviewResult:
         rest = [r for r in them if r.who != who]
         if len(rest) == len(them):
             return []
+        if _approved_in(entity) is not None and any(r.who == who and r.verdict for r in them):
+            raise Refused(f"{entity.id.text}: {who} approved it, and that is why it is {entity.status}.",
+                          fix=f"szsdlc review show {entity.id.text}")
         _write(entity, rest)
         return [f"{who} left"]
 

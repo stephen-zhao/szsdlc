@@ -91,7 +91,9 @@ def gone_quiet(do, who):
 def test_a_claim_starts_the_review(do):
     assert claim(do, "mako") == "WI-0001: mako is reviewing it, status build.finished → review.active"
     assert now(do) == ("review.active", {"mako": "active"})
+    gone_quiet(do, "mako")
     assert claim(do, "mako") == ""  # a heartbeat
+    assert "seen 2020" not in do("review", "show", "WI-0001")
 
 
 def test_reviewers_up_to_the_most_allowed(do):
@@ -151,6 +153,26 @@ def test_it_waits_for_everyone_and_any_request_for_changes_wins(do):
     assert now(do)[0] == "revise.queued"
 
 
+def test_only_a_verdict_sends_it_back_to_the_author(do):
+    claim(do, "mako")
+    assert "mako has not finished" in do("set", "WI-0001", "status=revise.queued", code=EXIT_REFUSED)
+    assert now(do) == ("review.active", {"mako": "active"})
+
+
+def test_each_review_has_its_own_reviewers(make):
+    """Two reviews of one item, approved into the same place."""
+    second = {**STATES["review"], "to": ["revise", "merge", "dropped"], "max_reviewers": 1}
+    do = make(build={**STATES["build"], "to": ["review", "audit", "dropped"]}, audit=second)
+    do("review", "claim", "WI-0001", "--who", "mako", "--step", "audit")
+    verdict(do, "mako", "approve")
+    assert "→ audit.queued" in update(do, "--at", TWO)
+    do("set", "WI-0001", "status=build.active", "--force", "--reason", "rebuilt")
+    do("assignee", "set", "WI-0001", "--who", "ada")
+    do("set", "WI-0001", "status=build.finished")
+    do("review", "claim", "WI-0001", "--who", "rose", "--step", "review")
+    assert now(do) == ("review.active", {"rose": "active"})
+
+
 def test_revise_returns_to_the_same_reviewers(do):
     claim(do, "mako", "rose")
     verdict(do, "mako", "approve")
@@ -184,6 +206,7 @@ def test_an_approval_is_not_forced_but_the_owner_can_end_it(do):
     """As every gate: `--force` is about where the work goes."""
     claim(do, "mako")
     do("set", "WI-0001", "status=merge.queued", "--force", "--reason", "urgent", code=EXIT_REFUSED)
+    assert now(do) == ("review.active", {"mako": "active"})
     do("set", "WI-0001", "status=done", "--force", "--reason", "merged without waiting")
     assert now(do)[0] == "done"
 
@@ -246,8 +269,13 @@ def test_a_verdict_covers_every_pull_request(do):
     assert "say which commit" in do("review", "verdict", "WI-0001", "approve", "--who", "mako", code=EXIT_BAD_INPUT)
     verdict(do, "mako", "approve", ONE)
     assert "a/b#1" in verdict(do, "rose", "approve", "c/d#9@3333333", code=EXIT_BAD_INPUT)
-    # One that mako never saw: mako has to look at it.
-    verdict(do, "rose", "approve", ONE, "c/d#9@3333333")
+    # One that is not the item's is added first, and then mako looks at it too.
+    both = (ONE, "c/d#9@3333333")
+    err = verdict(do, "rose", "approve", *both, code=EXIT_REFUSED)
+    assert "c/d#9 is not one of its pull requests" in err
+    assert "Fix: szsdlc review update WI-0001 --at 'c/d#9@3333333'" in err
+    update(do, "--at", both[1])
+    verdict(do, "rose", "approve", *both)
     assert now(do) == ("review.queued", {"mako": "queued", "rose": "approve"})
     update(do, "--without", "c/d#9")
     verdict(do, "mako", "approve", ONE)
@@ -290,6 +318,28 @@ def test_a_refusal_drops_nobody(do):
     assert "dropped out" not in journal
 
 
+def test_a_quiet_reviewer_does_not_come_back_with_the_item(do):
+    claim(do, "mako", "rose")
+    verdict(do, "mako", "approve")
+    gone_quiet(do, "rose")
+    do("set", "WI-0001", "status=merge.queued")
+    update(do, "--at", TWO)
+    assert now(do) == ("review.queued", {"mako": "queued"})
+
+
+def test_leaving_does_not_take_an_approval_out_of_the_record(do):
+    claim(do, "mako")
+    verdict(do, "mako", "approve")
+    assert "mako approved it" in do("review", "leave", "WI-0001", "--who", "mako", code=EXIT_REFUSED)
+
+
+def test_a_reviewer_may_leave_while_the_author_works_on_it(do):
+    claim(do, "mako")
+    verdict(do, "mako", "request-changes")
+    do("review", "leave", "WI-0001", "--who", "mako")
+    assert now(do) == ("revise.queued", {})
+
+
 def test_ones_own_command_is_a_sign_of_life(do):
     claim(do, "mako")
     gone_quiet(do, "mako")
@@ -323,3 +373,11 @@ def test_a_review_that_leads_nowhere_is_refused(make_project, changes, says):
     with pytest.raises(ConfigError) as excinfo:
         make_project(workflow(**changes))
     assert says in f"{excinfo.value.problem} {excinfo.value.fix}"
+
+
+def test_a_review_field_that_cannot_hold_one_is_refused(make_project):
+    config = workflow()
+    config["entity_types"]["work_item"]["fields"] = {"reviews": {"type": "text"}}
+    with pytest.raises(ConfigError) as excinfo:
+        make_project(config)
+    assert "fields.reviews.type" in f"{excinfo.value.problem} {excinfo.value.fix}"

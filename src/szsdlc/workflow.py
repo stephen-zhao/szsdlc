@@ -76,10 +76,10 @@ def gates_between(entity: Entity, status: str) -> list[Gate]:
             and target.step != step.name and not target.abandoned
             and workflow.can_move(entity.status or "", status)):
         gates = _unmet(entity, step) + gates
-        if step.holder == "reviewers" and workflow.steps[target.step].holder != "author":
-            from .ops.review import unmet_approval
+        if step.holder == "reviewers":
+            from .ops.review import unmet_verdicts
 
-            gates = unmet_approval(entity, step) + gates
+            gates = unmet_verdicts(entity, step, to_author=workflow.steps[target.step].holder == "author") + gates
     return gates
 
 
