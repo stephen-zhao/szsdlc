@@ -281,12 +281,13 @@ def follow_status(entity: Entity, before: str | None) -> list[str]:
             return []
         _unset_all(entity)
         return [f"released (was {was})"]
-    if was is not None:
-        return []
-    author = _text(entity, AUTHOR) if step.holder == "author" else None
+    author = _text(entity, AUTHOR) if step.holder == "author" and was is None else None
     if author:
         _assign(entity, author, _now())
-        return [f"assigned to {author}, its author"]
+    if holder(entity) is not None:
+        if _state(entity).phase == "active":  # starting it is a sign of life
+            _write(entity, {SEEN: _stamp(_now())})
+        return [f"assigned to {author}, its author"] if author else []
     return [f"nobody holds it — szsdlc assignee set {entity.id.text} --who <name>"]
 
 

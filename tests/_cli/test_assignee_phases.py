@@ -186,14 +186,19 @@ def test_a_forced_move_goes_through_and_says_who_is_missing(do, project):
     assert now(project) == ("build.active", "bob", "ada")  # going back finished nothing
 
 
-@pytest.mark.parametrize("queue,stale", [([], True), (["--queue"], False)])
-def test_only_an_active_item_goes_stale(do, project, queue, stale):
-    take(do, "ada", "--step", "build", *queue)
+def given_long_ago(project, assignee_seen=False):
     entity = entities(project).by_text("WI-0001")
     old = dt.datetime.now(dt.UTC) - dt.timedelta(days=3)
     entity.set_field("assigned", old.date())
-    entity.set_field("assignee_seen", old.strftime("%Y-%m-%dT%H:%MZ"))
+    if assignee_seen:
+        entity.set_field("assignee_seen", old.strftime("%Y-%m-%dT%H:%MZ"))
     entity.save()
+
+
+@pytest.mark.parametrize("queue,stale", [([], True), (["--queue"], False)])
+def test_only_an_active_item_goes_stale(do, project, queue, stale):
+    take(do, "ada", "--step", "build", *queue)
+    given_long_ago(project, assignee_seen=True)
     assert ("(stale)" in do("assignee", "show", "WI-0001")) is stale
     take(do, "bob", code=0 if stale else EXIT_REFUSED)
 
@@ -201,6 +206,31 @@ def test_only_an_active_item_goes_stale(do, project, queue, stale):
 def test_a_suggested_move_names_a_way_to_hold_it(do, project):
     err = do("schedule", "WI-0001", "--horizon", "now", code=EXIT_REFUSED)
     assert "Fix: szsdlc assignee set WI-0001 --who <name> --step design" in err
+
+
+def test_starting_what_one_was_given_is_a_sign_of_life(do, project):
+    take(do, "ada", "--step", "design", "--queue")
+    given_long_ago(project)
+    do("set", "WI-0001", "status=design.active")
+    assert "(stale)" not in do("assignee", "show", "WI-0001")
+    take(do, "bob", code=EXIT_REFUSED)
+
+
+@pytest.mark.parametrize("phases", [["queued", "active"], ["active"]])
+def test_an_author_who_gets_it_back_is_heard_from_when_it_is_active(make_project, capsys, phases):
+    states = {**WORKFLOW["states"], "revise": {**WORKFLOW["states"]["revise"], "phases": phases}}
+    project = make_project({"entity_types": {"work_item": {"workflow": {**WORKFLOW, "states": states}}},
+                            "roadmaps": {"roadmap": {"requires_scheduling": {"work_item": "design"}}}})
+
+    def do(*argv):
+        assert main(["-C", str(project.root), *argv]) == 0, capsys.readouterr().err
+
+    do("new", "work_item", "--title", "Widget")
+    do("assignee", "set", "WI-0001", "--who", "ada", "--step", "build")
+    for status in ("build.finished", "review.queued", *(f"revise.{phase}" for phase in phases)):
+        do("set", "WI-0001", f"status={status}", "--force", "--reason", "x")
+    item = entities(project).by_text("WI-0001")
+    assert (item.status, item.field("assignee")) == ("revise.active", "ada") and item.field("assignee_seen")
 
 
 def test_refining_remembers_who_had_the_idea(make_project, capsys):
