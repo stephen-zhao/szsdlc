@@ -168,7 +168,7 @@ def test_a_finished_item_cannot_be_taken(run, seeded):
     assert code == EXIT_REFUSED and "nothing left to take" in err
 
 
-@pytest.mark.parametrize("field", ["assignee", "assigned", "assignee_seen"])
+@pytest.mark.parametrize("field", ["assignee", "assigned", "assignee_seen", "finished_by"])
 def test_set_cannot_write_round_the_lock(run, ready, field):
     code, _, err = run("set", "WI-0001", f"{field}=x")
     assert code == EXIT_BAD_INPUT

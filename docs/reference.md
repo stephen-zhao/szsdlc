@@ -194,9 +194,15 @@ szsdlc assignee set WI-0042 [--who W] [--session S] [--worktree P] [--branch B]
                             [--step S] [--queue]     # in a workflow with phases
 szsdlc assignee show WI-0042 [--json]
 szsdlc assignee clear WI-0042 [--who W] [--force --reason "why"]
-szsdlc next --unassigned          # nobody holds it, or its holder went stale
+szsdlc next --unassigned          # free to take: nobody holds it, or its holder went stale
 szsdlc next --assignee W          # what W holds; list takes both filters too
+szsdlc next --who W               # what W should do: first what W holds, then what is free
 ```
+
+`next --who` shows what W holds even when something it depends on is not finished:
+it was started already. Dependencies hold back only what is free to take. So does a
+roadmap that wants an item scheduled before it goes on: `--who` and `--unassigned`
+leave the item out until it is, because `assignee set` would refuse it.
 
 The word is Jira's; the rule is stricter. An assignee is a **lock**, not a
 label: `set` is refused while someone else holds the item and is still heard
@@ -274,6 +280,7 @@ szsdlc review verdict WI-0042 approve --who mako --at acme/app#7@1a2b3c4
 szsdlc review update  WI-0042 --at acme/app#7@5d6e7f8   # new commits; also --without PR
 szsdlc review leave   WI-0042 --who mako
 szsdlc review show    WI-0042 [--json]
+szsdlc next --who mako --review                         # what mako should review, in order
 ```
 
 For a workflow with a step whose `holder` is `reviewers`:
@@ -313,6 +320,9 @@ other's pull requests there.
   After `review update` with a new commit, whoever had finished looks again, and an
   approved item comes back to review. **Whoever pushes runs it:** until then an
   earlier approval stands.
+- **What to review next.** `next --who W --review` lists the reviews W has to finish,
+  then the items W could claim: nothing W worked on, and with a place left. Unfinished
+  dependencies do not hide them.
 - **Sent at once** and safe against races, as an assignment is. Whoever loses
   decides again on the latest, so they still get a place if there is one.
 - **Opt-in by declaration.** The type declares `reviews`, `review_commits`,
@@ -449,6 +459,9 @@ Labels are for display. Commands, filters and files use the status.
 - **A step's gates** are checked on entering `finished`. A step without that
   phase is checked on leaving it by a move in `to`, though not to an `abandoned`
   status.
+- **Finding work.** `list --step design` is every phase of a step, `list --phase
+  queued` a phase of every step, and both work with every other filter. A plain
+  status counts as a step without phases. The board has a group per step.
 - **To allow going back inside a step,** list the step in its own `to`.
 - **`requires_scheduling`** can name a step: `work_item: groom` means an item can
   be scheduled from the step's last phase, and `set` refuses to take it out of
@@ -468,6 +481,9 @@ whole section outright with `_replace: true`. The full schema is
 [`config.schema.json`](../src/szsdlc/schemas/config.schema.json); the shipped
 defaults are [`defaults/config.yml`](../src/szsdlc/defaults/config.yml),
 written as documentation as much as data.
+
+A status added to a shipped workflow is shown after the one written before it in
+the project's own `states`, or before the next one when it is written first. An added `terminal` one comes last.
 
 Two keys name a relation rather than hard-code one. `parent_relation` (default
 `parent`) is the grouping axis. `dependency_relation` (default `depends_on`) is

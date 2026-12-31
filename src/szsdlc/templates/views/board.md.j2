@@ -1,18 +1,9 @@
-{# Work only — the `actionable` types — grouped by status, sub-grouped by the
-   parent relation. Nothing here names a type; the flag decides. #}
-# {{ view.title }}
-
-{% set work_types = types_with('actionable') %}
-{% for entity_type in work_types %}
-## {{ entity_type.title }}
-
-{% for status in entity_type.workflow.states %}
-{% set in_status = of_type(entity_type.name) | selectattr('status', 'equalto', status) | list %}
-{% if in_status %}
-### {{ status }} ({{ in_status | length }})
-
+{# Work only — the `actionable` types — grouped by step, then by phase where the
+   step has them, sub-grouped by the parent relation. Nothing here names a type;
+   the flag decides. #}
+{% macro by_parent(items) %}
 {% set grouped = {} %}
-{% for entity in in_status %}
+{% for entity in items %}
 {% set parent = entity.parent() or '(no parent)' %}
 {% set _ = grouped.setdefault(parent, []).append(entity) %}
 {% endfor %}
@@ -26,6 +17,30 @@
 {% endfor %}
 
 {% endfor %}
+{% endmacro %}
+# {{ view.title }}
+
+{% set work_types = types_with('actionable') %}
+{% for entity_type in work_types %}
+## {{ entity_type.title }}
+
+{% for step in entity_type.workflow.steps.values() %}
+{% set in_step = of_type(entity_type.name) | selectattr('status', 'in', step.statuses) | list %}
+{% if in_step %}
+### {{ step.name }} ({{ in_step | length }})
+
+{% if step.phases %}
+{% for status in step.statuses %}
+{% set in_phase = in_step | selectattr('status', 'equalto', status) | list %}
+{% if in_phase %}
+#### {{ entity_type.workflow.states[status].label }} ({{ in_phase | length }})
+
+{{ by_parent(in_phase) }}
+{%- endif %}
+{% endfor %}
+{% else %}
+{{ by_parent(in_step) }}
+{%- endif %}
 {% endif %}
 {% endfor %}
 {% endfor %}

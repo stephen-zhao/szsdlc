@@ -97,3 +97,73 @@ def bulk(project):
         return project
 
     return build
+
+
+#: This project's own step names, and those of some other one: nothing may know either.
+STEP_NAMES = [{}, {"todo": "wish", "design": "sketch", "build": "mill", "review": "inspect",
+                   "revise": "rework", "merge": "ship"}]
+
+
+@pytest.fixture(params=STEP_NAMES, ids=["our-names", "other-names"])
+def team(request, make_project, capsys, monkeypatch):
+    """Nine work items spread over a workflow with phases, and `do` to run commands.
+
+    `do.at` translates "build.active" to this project's names.
+    """
+    monkeypatch.delenv("SZSDLC_AGENT", raising=False)
+
+    def at(status: str) -> str:
+        step, dot, phase = status.partition(".")
+        return request.param.get(step, step) + dot + phase
+
+    three = ["queued", "active", "finished"]
+    states = {"todo": {"to": ["design", "build", "dropped"]},
+              "design": {"phases": three, "to": ["build", "dropped"]},
+              "build": {"phases": three, "to": ["review", "dropped"], "labels": {"finished": "made"}},
+              "review": {"phases": three[:2], "to": ["revise", "merge", "dropped"], "holder": "reviewers"},
+              "revise": {"phases": three[:2], "to": ["review", "dropped"], "holder": "author"},
+              "merge": {"phases": three[:1], "to": ["done", "dropped"], "holder": "owner"},
+              "done": {"terminal": True}, "dropped": {"terminal": True, "abandoned": True}}
+    project = make_project({
+        "entity_types": {"work_item": {"workflow": {"initial": at("todo"), "states": {
+            "_replace": True, **{at(k): {**v, "to": [at(t) for t in v["to"]]} if "to" in v else v
+                                 for k, v in states.items()}}}}},
+        "roadmaps": {"roadmap": {"requires_scheduling": {"work_item": at("todo")}}}})
+
+    def do(*argv: str, code: int = 0) -> str:
+        found = main(["-C", str(project.root), *argv])
+        captured = capsys.readouterr()
+        assert found == code, captured.err or captured.out
+        return (captured.out + captured.err).strip()
+
+    def take(ref, who, step, *more):
+        do("assignee", "set", ref, "--who", who, "--step", at(step), *more)
+
+    def built(ref, who, *reviewers):
+        take(ref, who, "build")
+        do("set", ref, f"status={at('build.finished')}")
+        for name in reviewers:
+            do("review", "claim", ref, "--who", name)
+
+    for title in ("started", "given", "made", "in review", "untouched", "approved", "review full",
+                  "blocked", "designed"):
+        do("new", "work_item", "--title", title)
+    for number in range(1, 10):
+        do("schedule", f"WI-000{number}", "--horizon", "now")
+    take("WI-0001", "ada", "build")
+    take("WI-0002", "ada", "build", "--queue")
+    built("WI-0003", "ada")
+    built("WI-0004", "bob", "mako")
+    built("WI-0006", "bob", "mako")
+    do("review", "verdict", "WI-0006", "approve", "--who", "mako", "--at", "a/b#1@1111111")
+    built("WI-0007", "bob", "rose", "cy")
+    do("link", "WI-0008", "depends_on", "WI-0001")
+    take("WI-0009", "bob", "design")
+    do("set", "WI-0009", f"status={at('design.finished')}")
+    do.at, do.project = at, project
+    return do
+
+
+def ids(output: str) -> list[int]:
+    """The items a listing shows, in its order, as numbers."""
+    return [int(line.split()[0].rpartition("-")[2]) for line in output.splitlines() if line.startswith("WI-")]

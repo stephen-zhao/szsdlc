@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from ..text import add_tags
+from ..config import PHASES
+from ..errors import BadInput
+from ..text import add_tags, nearest
 from . import _queries
 from ._listing import DEFAULT_LIMIT, bounded
 from ._project import Project
 from ._registry import operation
 from ._types import Data
-from .assignee import HOLDER, holder, is_stale
+from .assignee import holder, is_free
 
 
 @dataclass(frozen=True)
@@ -22,19 +25,25 @@ class EntityRow(Data):
     title: str
     tags: tuple[str, ...]
     fields: dict[str, Any]
+    step: str | None = None
+    #: `queued`, `active` or `finished`; None at a plain status.
+    phase: str | None = None
 
 
 @dataclass(frozen=True)
 class ListParams(Data):
     type: str | None = None
     status: str | None = None
+    #: Whatever its phase. A plain status is a step of its own.
+    step: str | None = None
+    phase: str | None = None
     tags: tuple[str, ...] = ()
     parent: str | None = None
     uncovered: bool = False
     unscheduled: bool = False
     #: Only entities held by this assignee.
     assignee: str | None = None
-    #: Only assignable entities nobody holds, or whose holder has gone stale.
+    #: Only what somebody could take: not held, or by someone gone stale.
     unassigned: bool = False
     limit: int = DEFAULT_LIMIT
 
@@ -43,6 +52,14 @@ class ListParams(Data):
 class ListResult(Data):
     rows: tuple[EntityRow, ...]
     total: int
+
+
+def _known(what: str, given: str, known: Iterable[str]) -> None:
+    known = list(known)
+    if given not in known:
+        raise BadInput(f"list: {given!r} is not a {what}.",
+                       fix=f"szsdlc list --{what} {nearest(given, known) or known[0]}",
+                       see=f"known: {', '.join(known)}")
 
 
 @operation("list", params=ListParams, result=ListResult, kind="query")
@@ -55,6 +72,13 @@ def list_(params: ListParams, project: Project) -> ListResult:
         entities = [e for e in entities if e.type.name == params.type]
     if params.status:
         entities = [e for e in entities if e.status == params.status]
+    if params.step is not None:
+        types = [project.config.type_for(params.type)] if params.type else project.config.entity_types.values()
+        _known("step", params.step, dict.fromkeys(name for t in types for name in t.workflow.steps))
+        entities = [e for e in entities if _queries.place(e)[0] == params.step]
+    if params.phase is not None:
+        _known("phase", params.phase, PHASES)
+        entities = [e for e in entities if _queries.place(e)[1] == params.phase]
     for tag in params.tags:
         normalized = add_tags([], [tag])
         entities = [e for e in entities if set(normalized) <= set(e.tags)]
@@ -74,12 +98,11 @@ def list_(params: ListParams, project: Project) -> ListResult:
         entities = [e for e in entities if holder(e) == params.assignee]
     if params.unassigned:
         hours = project.config.assignee_stale_after_hours
-        entities = [e for e in entities if HOLDER in e.type.fields and not e.is_terminal
-                    and (holder(e) is None or is_stale(e, hours))]
+        entities = [e for e in entities if not e.is_terminal and is_free(e, hours)]
 
     entities.sort(key=lambda e: (e.id.prefix, e.id.number))
     rows, total = bounded([
         EntityRow(e.id.text, e.type.name, e.status, e.title, tuple(e.tags),
-                  {name: e.field(name) for name in e.type.fields})
+                  {name: e.field(name) for name in e.type.fields}, *_queries.place(e))
         for e in entities], params.limit)
     return ListResult(rows, total)

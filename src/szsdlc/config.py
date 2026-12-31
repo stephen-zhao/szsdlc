@@ -590,10 +590,33 @@ def deep_merge(base: Any, override: Any) -> Any:
             merged.pop(key, None)
             continue
         if key in merged:
-            merged[key] = deep_merge(merged[key], value)
+            shipped, merged[key] = merged[key], deep_merge(merged[key], value)
+            if key == "states" and isinstance(shipped, Mapping) and isinstance(merged[key], Mapping):
+                merged[key] = _as_written(merged[key], shipped, value)
         else:
             merged[key] = _strip_replace(value)
     return merged
+
+
+def _as_written(states: dict[str, Any], shipped: Iterable[str], written: Iterable[str]) -> dict[str, Any]:
+    """`states`, with each one the project added right after the one it wrote
+    before it, so that a step in the middle of the work is shown there. One it
+    wrote first goes before the next shipped one.
+
+    A terminal one stays at the end: the first of its kind is the one that
+    `drop` and finishing use, and that stays the shipped one.
+    """
+    names, before = list(states), None
+    # Only what has a place of its own can say where another goes.
+    placed = [name for name in written if name in states and (name in shipped or not (
+        isinstance(states[name], Mapping) and states[name].get("terminal")))]
+    following = next((name for name in placed if name in shipped), None)
+    for name in placed:
+        if name not in shipped and following is not None:
+            names.remove(name)
+            names.insert(names.index(before) + 1 if before else names.index(following), name)
+        before = name
+    return {name: states[name] for name in names}
 
 
 # ---------------------------------------------------------------------------

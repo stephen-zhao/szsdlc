@@ -15,6 +15,8 @@ def add_parser(subparsers) -> None:
     listing = subparsers.add_parser("list", prog="szsdlc list")
     listing.add_argument("--type", dest="type_name", default=None)
     listing.add_argument("--status", default=None)
+    listing.add_argument("--step", default=None)
+    listing.add_argument("--phase", default=None)
     listing.add_argument("--tag", action="append", default=None)
     listing.add_argument("--parent", default=None)
     listing.add_argument("--uncovered", action="store_true")
@@ -30,7 +32,7 @@ def to_params(args: argparse.Namespace) -> list_.ListParams:
     # --json is exempt from the limit: it has a programmatic consumer that is
     # not paying context for it.
     return list_.ListParams(
-        type=args.type_name, status=args.status, tags=tuple(args.tag or ()),
+        type=args.type_name, status=args.status, step=args.step, phase=args.phase, tags=tuple(args.tag or ()),
         parent=args.parent, uncovered=args.uncovered, unscheduled=args.unscheduled,
         assignee=args.assignee, unassigned=args.unassigned,
         limit=0 if args.as_json else args.limit,
@@ -41,12 +43,12 @@ def run(args: argparse.Namespace) -> int:
     params = to_params(args)
     listed = list_.list_(params, Project(args.project))
     if args.as_json:
-        emit_json([{"id": r.id, "type": r.type, "status": r.status, "tags": list(r.tags),
+        emit_json([{"id": r.id, "type": r.type, "status": r.status, "step": r.step, "phase": r.phase, "tags": list(r.tags),
                     "title": r.title, "fields": jsonify(r.fields)} for r in listed.rows])
         return 0
-    width = id_width(listed.rows)
+    width, status_width = id_width(listed.rows), max((len(r.status or "") for r in listed.rows), default=0)
     for row in listed.rows:
-        out(f"{row.id:<{width}}  {row.status:<10}  {clip(row.title)}")
+        out(f"{row.id:<{width}}  {row.status or '':<{max(10, status_width)}}  {clip(row.title)}")
     note = bound_note(listed.total, params.limit)
     if note:
         out(note)

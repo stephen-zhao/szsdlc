@@ -4,6 +4,12 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from szsdlc.errors import EXIT_BAD_INPUT
+
+from .conftest import ids
+
 
 # ---------------------------------------------------------------------------
 # list
@@ -54,3 +60,20 @@ def test_an_unknown_type_filter_lists_the_known_ones(run, world):
     code, _, err = run("list", "--type", "ticket")
     assert code == 5
     assert "work_item" in err
+
+
+@pytest.mark.parametrize("argv,expected", [
+    (["--step", "build"], [1, 2, 3]),
+    (["--phase", "queued"], [2, 6]),
+    (["--step", "build", "--phase", "finished"], [3]),
+    (["--phase", "queued", "--assignee", "ada"], [2]),
+    (["--step", "todo"], [5, 8]),  # a plain status is a step of its own
+])
+def test_list_by_step_and_phase(team, argv, expected):
+    assert ids(team("list", *(team.at(a) for a in argv))) == expected
+
+
+@pytest.mark.parametrize("option,known", [("--step", "design"), ("--phase", "active")])
+def test_an_unknown_step_or_phase_is_refused(team, option, known):
+    err = team("list", option, team.at(known) + "x", code=EXIT_BAD_INPUT)
+    assert f"Fix: szsdlc list {option} {team.at(known)}" in err

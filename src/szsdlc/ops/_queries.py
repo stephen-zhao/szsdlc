@@ -51,6 +51,12 @@ def roadmap_order(roadmaps: dict, horizon: str | None) -> dict[str, int]:
     return order
 
 
+def place(entity: Entity) -> tuple[str | None, str | None]:
+    """The step it is in and its phase there; a plain status has no phase."""
+    state = entity.type.workflow.states.get(entity.status or "")
+    return (state.step, state.phase) if state else (None, None)
+
+
 def blocked(session: Project, graph, entity: Entity) -> bool:
     """True while any dependency has not reached a terminal status.
 

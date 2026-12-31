@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import datetime as dt
 import shlex
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -187,6 +188,35 @@ def wants_holder(entity: Entity, status: str | None = None) -> bool:
     state, step = _state(entity, status), entity.type.workflow.step_of(status or entity.status)
     return (HOLDER in entity.type.fields and state is not None and step is not None
             and step.assignable and state.phase in ("queued", "active"))
+
+
+def _steps_after(entity: Entity) -> list[str]:
+    """The steps an assignee can take it on to from the one it is in."""
+    workflow = entity.type.workflow
+    here = workflow.step_of(entity.status)
+    return [name for name in (here.to if here else ())
+            if name != here.name and workflow.steps[name].assignable]
+
+
+def is_free(entity: Entity, hours: int) -> bool:
+    """Is it anybody's to take: held by nobody still heard from, and not in,
+    or finished and waiting for, a step that is not an assignee's?"""
+    if HOLDER not in entity.type.fields or live_holder(entity, hours) is not None:
+        return False
+    state = _state(entity)
+    if state is None or state.phase is None:
+        return True
+    if state.phase == "finished":
+        return bool(_steps_after(entity))
+    return entity.type.workflow.steps[state.step].assignable
+
+
+def can_go_on(entity: Entity, allowed: Callable[[str], bool]) -> bool:
+    """Is taking it `allowed`, where that moves it on to another step?"""
+    state, steps = _state(entity), _steps_after(entity)
+    if state is None or state.phase in ("queued", "active") or not steps:
+        return True
+    return any(allowed(entity.type.workflow.steps[name].statuses[0]) for name in steps)
 
 
 def _result(entity: Entity, hours: int, before: str | None = None,
@@ -347,9 +377,7 @@ def _destination(entity: Entity, params: AssigneeSetParams, who: str) -> str | N
     workflow, ref, here = entity.type.workflow, entity.id.text, _state(entity)
     if here is None:
         return None
-    current = workflow.steps[here.step]
-    options = [name for name in current.to
-               if name != current.name and workflow.steps[name].assignable]
+    current, options = workflow.steps[here.step], _steps_after(entity)
     name = params.step
     if name is None and here.phase in ("queued", "active"):
         name = here.step
@@ -381,8 +409,8 @@ def _destination(entity: Entity, params: AssigneeSetParams, who: str) -> str | N
     return f"{name}.{phase}"
 
 
-def _again(ref: str, params: AssigneeSetParams, who: str, step: str) -> str:
-    return (f"szsdlc assignee set {ref} --who {shlex.quote(who)} --step {step}"
+def _again(ref: str, params: AssigneeSetParams, who: str, step: str | None) -> str:
+    return (f"szsdlc assignee set {ref} --who {shlex.quote(who)}" + (f" --step {step}" if step else "")
             + (" --queue" if params.queue else ""))
 
 
@@ -459,7 +487,8 @@ def _withdraw(project: Project, ref: str, problem: str | None) -> None:
                           fix=refreshed.fix or "szsdlc refresh --force")
 
 
-def _lost_the_race(project: Project, ref: str, who: str, problem: str | None) -> Refused:
+def _lost_the_race(project: Project, ref: str, who: str, params: AssigneeSetParams,
+                   problem: str | None) -> Refused:
     """Withdraw the assignment, and say who holds the item."""
     _withdraw(project, ref, problem)
     try:
@@ -472,7 +501,7 @@ def _lost_the_race(project: Project, ref: str, who: str, problem: str | None) ->
     # Nobody else holds it: the send failed for another reason, and the
     # refresh withdrew ours, so the store is consistent and a retry is safe.
     return Refused(f"assignee: {ref} could not be sent, so it was not assigned: {problem}",
-                   fix=f'szsdlc assignee set {ref} --who {shlex.quote(who)}')
+                   fix=_again(ref, params, who, params.step))
 
 
 # ---------------------------------------------------------------------------
@@ -548,7 +577,7 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
 
     report = _send(project, f"assign {ref} to {who}")
     if report is not None and not report.ok:
-        raise _lost_the_race(project, ref, who, report.problem)
+        raise _lost_the_race(project, ref, who, params, report.problem)
     return _result(entity, hours, current, took_over, status_before)
 
 
