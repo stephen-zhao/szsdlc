@@ -39,19 +39,19 @@ somewhere other than where you run szsdlc.
 
 Do the first of these that applies, then stop.
 
-1. **Close what has merged.** Look at the PRs signed with your name: they stay
-   yours after the item is released. Once a person has merged every
-   repository's PR for an item, close it. Nobody needs to hold it for that.
+1. **Look after your PRs**, those signed with your name, also once the item is
+   released; nobody needs to hold it for this. Open: merge the base in when they
+   conflict, fix failing checks, answer new comments, and record what you pushed
+   (`review update`, below). All merged by a person: close the item, but if it is
+   still in review, leave it until the verdict is in.
 2. **Carry on with your own.** `szsdlc next --who <name> --limit 0` lists them
    first, marked `@<name>`; if none is, go to step 3. For the first you can move:
-   - Beat its heart, so nobody takes it over:
-     `szsdlc assignee set <ref> --who <name> --session <id>`. If it was only
-     queued for you, this also starts it.
+   - `szsdlc assignee set <ref> --who <name> --session <id>` is your heartbeat, so
+     nobody takes it over. It also starts an item that was only queued for you.
    - `szsdlc review show <ref>` says if reviewers sent it back. Then fix what
      they are right about on the same PRs, answer the rest, and hand it over
      again (below). It goes back to the same reviewers.
-   - Otherwise carry it on: the stage it is in, the next plan task, or its
-     PRs' new review comments and failing checks.
+   - Otherwise carry it on: the stage it is in, or the next plan task.
    - If only others have something left to do, go on to step 3.
 3. **Take a free one.** The rows after your own are free. For the scope, add
    `--horizon <h>` and `--parent <epic>`:

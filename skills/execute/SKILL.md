@@ -45,6 +45,6 @@ Something out of scope turns up: capture it and keep going —
 
 ## Finishing
 
-When every box is ticked, `szsdlc set WI-0042 'status=?'` names the next move.
-Hand it over if that is a review; otherwise go to `/szsdlc:close`. Do not close
-it here: closing has its own verification, and work that skips it is not done.
+When every box is ticked, `szsdlc set WI-0042 'status=?'` names the next move. Make
+it if it finishes the step or hands it over for review, and stop there. If it ends
+the item, go to `/szsdlc:close` instead: closing has its own verification.
