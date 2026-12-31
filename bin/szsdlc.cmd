@@ -13,8 +13,9 @@ set "SZSDLC_LAUNCHER=1"
 
 where szsdlc.exe >nul 2>&1
 if %ERRORLEVEL%==0 (
+    rem Not %%ERRORLEVEL%%: inside a block, cmd fills that in before the block runs.
     szsdlc.exe %*
-    exit /b %ERRORLEVEL%
+    exit /b !ERRORLEVEL!
 )
 
 set "PLUGIN_ROOT_PATH=%CLAUDE_PLUGIN_ROOT%"
@@ -49,7 +50,7 @@ if exist "%VENV_PATH%\Scripts\python.exe" (
         )
     )
     "%VENV_PATH%\Scripts\python.exe" -m szsdlc.cli %*
-    exit /b %ERRORLEVEL%
+    exit /b !ERRORLEVEL!
 )
 
 rem First run: build that venv, with the first interpreter that can.
