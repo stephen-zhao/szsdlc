@@ -83,7 +83,7 @@ review that starts with the verdict, in the word used here.
 
 ## Limits
 
-- Never review work that you had a hand in, under any name.
+- Never review an item that you had in execution, under any name.
 - Never push to the branch, edit the item or its plan, merge, or close a PR.
 - A security finding goes to a person: request changes, and do not put how to
   exploit it in public.
