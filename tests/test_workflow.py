@@ -24,7 +24,7 @@ STEPS = {
              "requires_artifact": ["plan.md"]},
     "execute": {"phases": ["queued", "active", "finished"], "to": ["review", "design", "dropped"]},
     "review": {"phases": ["queued", "active"], "to": ["revise", "merge", "dropped"],
-               "requires_artifact": ["journal.md"]},
+               "requires_artifact": ["review.md"]},
     "revise": {"phases": ["queued", "active"], "to": ["review", "dropped"]},
     "merge": {"phases": ["queued"], "to": ["done", "dropped"]},
     "done": {"terminal": True, "requires_tasks_complete": True},
@@ -33,7 +33,8 @@ STEPS = {
 
 
 def pipeline(**changes) -> dict:
-    return {"entity_types": {"work_item": {"workflow": {
+    return {"entity_types": {"work_item": {
+            "artifacts": ["design.md", "plan.md", "review.md", "journal.md"], "workflow": {
                 "initial": "idea", "states": {"_replace": True, **STEPS, **changes}}}},
             "roadmaps": {"roadmap": {"requires_scheduling": {"work_item": "groom"}}}}
 
@@ -65,6 +66,12 @@ def item(run, project):
 
     def to(*statuses: str) -> None:
         for target in statuses:
+            step, _, phase = target.partition(".")
+            if phase in ("queued", "active"):  # which somebody has to hold
+                code, _, err = run("assignee", "set", "WI-0001", "--who", "ada", "--step", step,
+                                   *(["--queue"] if phase == "queued" else []))
+                assert code == 0, err
+                continue
             code, _, err = run("set", "WI-0001", f"status={target}")
             assert code == 0, err
         assert status() == statuses[-1]
@@ -144,7 +151,7 @@ def test_the_pipeline_can_be_walked_with_a_round_of_revise(run, item, project):
     item("design.finished", "plan.active")
     item.write("plan.md", "- [x] one\n")
     item("plan.finished", "execute.queued", "execute.active", "execute.finished", "review.queued", "review.active")
-    item.write("journal.md")
+    item.write("review.md")
     item("revise.queued", "revise.active", "review.active", "merge.queued")
     assert run("validate")[0] == 0
     item("done")
@@ -175,14 +182,13 @@ def test_an_illegal_move_is_refused_with_a_fix(run, designing, target, why):
 def test_a_step_name_is_answered_with_the_status_to_use(run, designing):
     designing.write("design.md")
     designing("design.finished")
-    assert run(*fix_of(refused(run, "plan")))[0] == 0
-    assert designing.status() == "plan.active"
+    assert fix_of(refused(run, "plan")) == "assignee set WI-0001 --who <name> --step plan".split()
 
 
 def test_a_step_with_no_finished_phase_is_gated_on_the_way_out(run, designing):
     designing.write("design.md")
     designing("design.finished", "execute.active", "execute.finished", "review.active")
-    assert "journal.md is missing" in refused(run, "merge.queued")
+    assert "review.md is missing" in refused(run, "merge.queued")
     # Forcing it back is not finishing the review, so it need not be written up.
     assert run("set", "WI-0001", "status=execute.active", "--force", "--reason", "wrong branch")[0] == 0
 

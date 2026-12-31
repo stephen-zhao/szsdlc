@@ -64,3 +64,28 @@ def test_losing_a_race_withdraws_the_assignment_and_names_the_winner(
     capsys.readouterr()
     run("assignee", "show", "WI-0001")
     assert "WI-0001  one" in capsys.readouterr().out
+
+
+def test_losing_a_race_loses_the_move_that_came_with_it(machines, workdir, monkeypatch, capsys):
+    """The status is in the same write as the assignment (WI-0135)."""
+    from szsdlc import backend
+
+    machines("one")
+    config = backend.project_sdlc_root(workdir) / ".szsdlc" / "config.yml"
+    config.write_text(config.read_text(encoding="utf-8") + (
+        "\nentity_types: {work_item: {workflow: {states: {ready: {to: [build, dropped]}, _replace: true,\n"
+        "  idea: {to: [groomed]}, groomed: {to: [ready]}, dropped: {terminal: true, abandoned: true},\n"
+        "  build: {phases: [queued, active], to: [dropped]}}}}}\n"), encoding="utf-8")
+    assert run("sync") == 0
+    machines("two")
+    assert run("sync") == 0
+    machines("one")
+    assert run("assignee", "set", "WI-0001", "--who", "one", "--queue") == 0
+
+    machines("two")
+    monkeypatch.setattr(assignee_ops, "_take_in", lambda project, ref: project)
+    capsys.readouterr()
+    assert run("assignee", "set", "WI-0001", "--who", "two") == EXIT_REFUSED
+    assert "assigned to one, who took it first" in capsys.readouterr().err
+    assert run("list", "--status", "build.queued", "--assignee", "one") == 0
+    assert "WI-0001" in capsys.readouterr().out

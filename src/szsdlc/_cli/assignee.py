@@ -33,6 +33,8 @@ def add_parser(subparsers) -> None:
     take.add_argument("--session", default=None)
     take.add_argument("--worktree", default=None)
     take.add_argument("--branch", default=None)
+    take.add_argument("--step", default=None)
+    take.add_argument("--queue", action="store_true")
     take.set_defaults(run=run_set, op="assignee_set", to_params=set_params)
 
     clear = actions.add_parser("clear", prog="szsdlc assignee clear")
@@ -84,9 +86,13 @@ def show_params(args: argparse.Namespace) -> assignee.AssigneeParams:
 
 
 def set_params(args: argparse.Namespace) -> assignee.AssigneeSetParams:
-    """Where the work is defaults to this working directory's worktree and branch."""
+    """Where the work is defaults to this working directory's worktree and branch,
+    unless it is given to someone, who will start it wherever they work."""
+    if args.queue:
+        return assignee.AssigneeSetParams(ref=args.ref, who=who(args), session=args.session, worktree=args.worktree,
+                                          branch=args.branch, step=args.step, queue=True)
     return assignee.AssigneeSetParams(
-        ref=args.ref, who=who(args),
+        ref=args.ref, who=who(args), step=args.step,
         session=args.session or os.environ.get(SESSION_VARIABLE),
         worktree=args.worktree or _git("rev-parse", "--show-toplevel"),
         branch=args.branch or _git("branch", "--show-current"),
@@ -124,12 +130,15 @@ def run_show(args: argparse.Namespace) -> int:
 
 
 def run_set(args: argparse.Namespace) -> int:
-    """Silent on a heartbeat; one line when the holder changed."""
+    """Silent on a heartbeat; one line when the holder or the status changed."""
     done = assignee.assignee_set(set_params(args), Project(args.project))
+    moved = f"status {done.status_before} → {done.status}" if done.status_before else ""
     if done.took_over:
-        out(f"{done.id}: assigned to {done.assignee}, taking over from {done.before} (stale)")
-    elif done.before != done.assignee:
-        out(f"{done.id}: assigned to {done.assignee}")
+        said = f"assigned to {done.assignee}, taking over from {done.before} (stale)"
+    else:
+        said = f"assigned to {done.assignee}" if done.before != done.assignee else ""
+    if said or moved:
+        out(f"{done.id}: {', '.join(filter(None, (said, moved)))}")
     return 0
 
 

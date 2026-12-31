@@ -106,6 +106,10 @@ class State:
 #: A step's phases, in the one order they are gone through.
 PHASES = ("queued", "active", "finished")
 
+#: Who has an item while it is in a step. `assignee` is whoever takes it, and
+#: `author` whoever finished the step before; the other two are not assigned.
+HOLDERS = ("assignee", "author", "reviewers", "owner")
+
 
 @dataclass(frozen=True)
 class Step:
@@ -122,6 +126,13 @@ class Step:
     #: phase -> what to show people; for a flat status, empty.
     labels: dict[str, str] = field(default_factory=dict)
     description: str | None = None
+    #: One of `HOLDERS`.
+    holder: str = "assignee"
+
+    @property
+    def assignable(self) -> bool:
+        """An assignee has the item while it is here."""
+        return bool(self.phases) and self.holder in ("assignee", "author")
 
     @property
     def statuses(self) -> tuple[str, ...]:
@@ -767,6 +778,14 @@ def _check_workflow(name: str, spec: dict[str, Any], artifacts: set[str]) -> Non
         if phases and not {"queued", "active"} & set(phases):
             _fail(f"{skey}.phases", "a step needs a phase to come in at: queued or active.",
                   f"add active to {skey}.phases, or remove it for a plain status")
+        if state.get("holder") and not phases:
+            _fail(f"{skey}.holder", "only a step with phases says who has the item.",
+                  f"add {skey}.phases, or remove {skey}.holder")
+        if state.get("holder") == "author":
+            missing = [f for f in ("assignee", "finished_by") if f not in (spec.get("fields") or {})]
+            if missing:
+                _fail(f"{skey}.holder", f"{name} has no {missing[0]} field, so its author is not known.",
+                      f"declare entity_types.{name}.fields.{missing[0]}")
         for phase in state.get("labels") or ():
             if phase not in phases:
                 _fail(f"{skey}.labels.{phase}", f"{state_name} has no {phase!r} phase.",
@@ -969,6 +988,7 @@ def _build_workflow(spec: dict[str, Any]) -> Workflow:
             requires_tasks_complete=bool(raw.get("requires_tasks_complete", False)),
             labels={p: _label(name, p, raw.get("labels") or {}) for p in phases},
             description=raw.get("description"),
+            holder=raw.get("holder") or "assignee",
         )
         for name, raw in declared.items()
     }

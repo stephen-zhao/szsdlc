@@ -50,7 +50,8 @@ SAMPLES = {
     "backend prune": (["backend", "prune"], "backend_prune"),
     "assignee show": (["assignee", "show", "WI-0001"], "assignee"),
     "assignee set": (["assignee", "set", "WI-0001", "--who", "a", "--session", "s",
-                      "--worktree", "w", "--branch", "b"], "assignee_set"),
+                      "--worktree", "w", "--branch", "b", "--step", "design", "--queue"],
+                     "assignee_set"),
     "assignee clear": (["assignee", "clear", "WI-0001", "--who", "a", "--force",
                         "--reason", "r"], "assignee_clear"),
 }

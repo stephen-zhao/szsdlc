@@ -339,6 +339,10 @@
           "minItems": 1,
           "uniqueItems": true
         },
+        "holder": {
+          "description": "Who has an item while it is in this step, which must have phases. `assignee` (the default): whoever takes it or is given it. `author`: whoever finished the step before, who gets it back on entering. `reviewers` and `owner`: not the assignee, who is released.",
+          "enum": ["assignee", "author", "reviewers", "owner"]
+        },
         "labels": {
           "description": "What to show people for the phases, such as `designing` and `designed`. Without one it is the plain form, `design · active`. `queued` is always `To design`.",
           "type": "object",

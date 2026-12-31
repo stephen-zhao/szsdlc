@@ -10,7 +10,7 @@ from ..errors import BadInput
 from ..model import Entity
 from ..text import nearest
 from . import _status, _views
-from .assignee import FIELDS as ASSIGNEE_FIELDS
+from .assignee import FIELDS as ASSIGNEE_FIELDS, check_held
 from ._precondition import entity_for
 from ._project import Project
 from ._registry import operation
@@ -124,14 +124,15 @@ def set_(params: SetParams, project: Project) -> SetResult:
             )
 
         if field == "status":
-            was_terminal = entity.is_terminal
-            workflow_module.check(entity, raw, force=params.force)
+            overridden = workflow_module.check(entity, raw, force=params.force)
             _status.check_scheduled(project, entity, raw)
+            if not overridden:  # a forced move goes through, and says who is missing
+                check_held(entity, raw)
             transition = workflow_module.move(entity, raw, force=params.force)
             if transition.forced:
                 assert reason is not None
                 _status.record_forced_move(entity, transition, reason)
-            notes = _status.after_status_change(project, entity, was_terminal)
+            notes = _status.after_status_change(project, entity, transition.before)
             changes.append(Change("status", transition.before, transition.after,
                                   reason if transition.forced else None, tuple(notes)))
         else:

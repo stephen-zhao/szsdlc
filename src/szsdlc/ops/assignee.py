@@ -12,6 +12,13 @@ probably died, and the next `set` takes it over, journaled. A person can
 take one over at any time with `clear --force --reason`, as with a forced
 status move. Reaching a terminal status clears it.
 
+In a workflow whose steps have phases, holding an item and its status are one
+fact: `queued` and `active` have a holder and `finished` has none. So `set`
+moves the status in the same write as the assignment, to `active` for whoever
+takes the item and to `queued` for someone it is given to, and every status
+change comes through `follow_status`. There only an `active` item goes stale:
+one that is queued, or waiting for a review or a merge, is not worked on.
+
 Opt-in by declaration, never by type name: a type is assignable when it
 declares the `assignee` field. The built-in actionable types declare it and
 the rest of the set; only declared fields are ever written.
@@ -32,9 +39,10 @@ import shlex
 from dataclasses import dataclass
 from typing import Any
 
+from ..config import State
 from ..errors import BadInput, Refused, SzsdlcError
 from ..model import Entity
-from . import _journal, _views
+from . import _journal, _status, _views
 from ._precondition import check, entity_for
 from ._project import Project
 from ._registry import operation
@@ -47,6 +55,8 @@ SEEN = "assignee_seen"
 WHERE = {"session": "assignee_session", "worktree": "assignee_worktree",
          "branch": "assignee_branch"}
 FIELDS = (HOLDER, SINCE, SEEN, *WHERE.values())
+#: Outlives the assignment, so it is not one of `FIELDS`.
+AUTHOR = "finished_by"
 
 
 @dataclass(frozen=True)
@@ -62,6 +72,10 @@ class AssigneeSetParams(Data):
     session: str | None = None
     worktree: str | None = None
     branch: str | None = None
+    #: The step to take it for, where that is not plain from its status.
+    step: str | None = None
+    #: Give it to `who` to start later, rather than take it for them now.
+    queue: bool = False
     expect: str | None = None
 
 
@@ -93,6 +107,9 @@ class AssigneeResult(Data):
     before: str | None = None
     #: Set when this call took over a stale assignment.
     took_over: bool = False
+    status: str | None = None
+    #: The status before this call, when the call moved it.
+    status_before: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -137,8 +154,12 @@ def _last_seen(entity: Entity) -> dt.datetime | None:
 
 
 def is_stale(entity: Entity, hours: int, now: dt.datetime | None = None) -> bool:
-    """Held, and silent for longer than `hours`; never when `hours` is 0."""
+    """Held, and silent for longer than `hours`; never when `hours` is 0, nor
+    in a phase where nobody is working on it."""
     if holder(entity) is None or hours <= 0:
+        return False
+    state = _state(entity)
+    if state is not None and state.phase not in (None, "active"):
         return False
     seen = _last_seen(entity)
     if seen is None:
@@ -155,12 +176,25 @@ def live_holder(entity: Entity, hours: int) -> str | None:
     return None if is_stale(entity, hours) else holder(entity)
 
 
+def _state(entity: Entity, status: str | None = None) -> State | None:
+    return entity.type.workflow.states.get(status or entity.status or "")
+
+
+def wants_holder(entity: Entity, status: str | None = None) -> bool:
+    """Is `status`, or the one it is at, a phase that an assignee has it in?"""
+    state, step = _state(entity, status), entity.type.workflow.step_of(status or entity.status)
+    return (HOLDER in entity.type.fields and state is not None and step is not None
+            and step.assignable and state.phase in ("queued", "active"))
+
+
 def _result(entity: Entity, hours: int, before: str | None = None,
-            took_over: bool = False) -> AssigneeResult:
+            took_over: bool = False, status_before: str | None = None) -> AssigneeResult:
     return AssigneeResult(
         entity.id.text, holder(entity), _text(entity, SINCE), _text(entity, SEEN),
         *(_text(entity, field) for field in WHERE.values()),
-        stale=is_stale(entity, hours), before=before, took_over=took_over)
+        stale=is_stale(entity, hours), before=before, took_over=took_over,
+        status=entity.status,
+        status_before=status_before if status_before != entity.status else None)
 
 
 # ---------------------------------------------------------------------------
@@ -201,19 +235,156 @@ def _write(entity: Entity, values: dict[str, Any]) -> None:
             entity.set_field(field, value)
 
 
-def _unset_all(entity: Entity) -> None:
-    for field in FIELDS:
+def _unset_all(entity: Entity, fields: tuple[str, ...] = FIELDS) -> None:
+    for field in fields:
         if field in entity.type.fields:
             entity.unset_field(field)
 
 
-def clear_on_terminal(entity: Entity) -> list[str]:
+def _assign(entity: Entity, who: str, now: dt.datetime) -> None:
+    _unset_all(entity)  # nothing of the previous holder's is kept
+    _write(entity, {HOLDER: who, SINCE: now.date()})
+
+
+# ---------------------------------------------------------------------------
+# With the status
+# ---------------------------------------------------------------------------
+
+
+def check_held(entity: Entity, status: str) -> None:
+    """Refuse a move into a phase that needs a holder, when there is none."""
+    from ..workflow import command_for
+
+    if lacks_holder(entity, status):
+        raise Refused(f"{entity.id.text}: status {entity.status} → {status} blocked, nobody holds it.",
+                      fix=command_for(entity, status))
+
+
+def lacks_holder(entity: Entity, status: str) -> bool:
+    """Would it be at `status` with nobody holding it? An author gets it back."""
+    if not wants_holder(entity, status) or holder(entity) is not None:
+        return False
+    return entity.type.workflow.step_of(status).holder != "author" or not _text(entity, AUTHOR)
+
+
+def follow_status(entity: Entity, before: str | None) -> list[str]:
+    """Bring who holds it in line with a status just changed from `before`."""
+    notes = clear_on_terminal(entity, before)
+    if notes or entity.is_terminal:
+        return notes
+    _remember_author(entity, before)
+    was, step = holder(entity), entity.type.workflow.step_of(entity.status)
+    if step is None or not step.phases or HOLDER not in entity.type.fields:
+        return []
+    if not wants_holder(entity):
+        if was is None:
+            return []
+        _unset_all(entity)
+        return [f"released (was {was})"]
+    author = _text(entity, AUTHOR) if step.holder == "author" and was is None else None
+    if author:
+        _assign(entity, author, _now())
+    if holder(entity) is not None:
+        if _state(entity).phase == "active":  # starting it is a sign of life
+            _write(entity, {SEEN: _stamp(_now())})
+        return [f"assigned to {author}, its author"] if author else []
+    return [f"nobody holds it — szsdlc assignee set {entity.id.text} --who <name>"]
+
+
+def _remember_author(entity: Entity, before: str | None) -> None:
+    """Note who finished the step that `before` was in, if this move did.
+
+    That is a move the workflow lists, to `finished` or to another step:
+    forcing an item back finishes nothing, and nor does dropping it.
+    """
+    left, here = _state(entity, before) if before else None, _state(entity)
+    if (left is None or here is None or here.abandoned or not wants_holder(entity, before)
+            or (here.step == left.step and here.phase != "finished")
+            or not entity.type.workflow.can_move(left.name, here.name)):
+        return
+    if (who := holder(entity)) is not None:
+        _write(entity, {AUTHOR: who})
+
+
+def clear_on_terminal(entity: Entity, before: str | None = None) -> list[str]:
     """A finished item is held by nobody; called by every status change."""
     was = holder(entity)
     if not entity.is_terminal or was is None:
         return []
+    _remember_author(entity, before)
     _unset_all(entity)
     return [f"unassigned (was {was})"]
+
+
+def _destination(entity: Entity, params: AssigneeSetParams, who: str) -> str | None:
+    """The status this assignment puts the item in; None to leave it alone."""
+    workflow, ref, here = entity.type.workflow, entity.id.text, _state(entity)
+    if here is None:
+        return None
+    current = workflow.steps[here.step]
+    options = [name for name in current.to
+               if name != current.name and workflow.steps[name].assignable]
+    name = params.step
+    if name is None and here.phase in ("queued", "active"):
+        name = here.step
+    if name is None:
+        if here.phase is None and not params.queue and (not options or holder(entity) == who):
+            return None  # a plain status, held as it always was
+        if not options:
+            raise Refused(f"{ref} is {here.name}; no step after it is an assignee's.",
+                          fix=f"szsdlc show {ref}",
+                          see=f"after {current.name}: {', '.join(current.to) or 'nothing'}")
+        if len(options) > 1:
+            raise BadInput(f"{ref} is {here.name}; which step is it for: {', '.join(options)}?",
+                           fix=_again(ref, params, who, options[0]))
+        name = options[0]
+
+    step = workflow.phased(name)
+    if step is None:
+        raise BadInput(f"assignee set: {name!r} is not a step with phases of {entity.type.name}.",
+                       fix=_again(ref, params, who, options[0]) if options else f"szsdlc show {ref}")
+    if not step.assignable:
+        whose = "its reviewers" if step.holder == "reviewers" else f"the {step.holder}"
+        raise Refused(f"{ref}: {name} is for {whose}, not an assignee.", fix=f"szsdlc show {ref}")
+    if params.queue and "queued" not in step.phases:
+        raise BadInput(f"assignee set: {name} has no queued phase, so an item is only taken, not given.",
+                       fix=f"szsdlc assignee set {ref} --who {shlex.quote(who)} --step {name}")
+    phase = "active" if "active" in step.phases and not params.queue else "queued"
+    return f"{name}.{phase}"
+
+
+def _again(ref: str, params: AssigneeSetParams, who: str, step: str) -> str:
+    return (f"szsdlc assignee set {ref} --who {shlex.quote(who)} --step {step}"
+            + (" --queue" if params.queue else ""))
+
+
+def _go(project: Project, entity: Entity, target: str, carrying_on: bool) -> None:
+    """Move to `target` under the rules `set` moves by.
+
+    Two moves are this command's own. Within a step it goes between `queued`
+    and `active` either way, because that says who has it and not how far it
+    is. And the holder of an active item who goes on to another step finishes
+    this one on the way, gates and all.
+    """
+    from .. import workflow as workflow_module
+
+    here = _state(entity)
+    if here is None or target == here.name:
+        return
+    if here.phase and _state(entity, target).step == here.step and here.phase != "finished":
+        entity.set_status(target)
+        return
+    if here.phase in ("queued", "active") and not carrying_on:
+        raise Refused(f"{entity.id.text} is {here.name}; take it there before going on to another step.",
+                      fix=f"szsdlc assignee set {entity.id.text} --who <name> --step {here.step}")
+    finished = f"{here.step}.finished"
+    stops = [finished, target] if here.phase == "active" and finished in entity.type.workflow.states else [target]
+    for stop in stops:
+        workflow_module.check(entity, stop)
+        _status.check_scheduled(project, entity, stop)
+        before = entity.status
+        workflow_module.move(entity, stop)
+        _remember_author(entity, before)
 
 
 # ---------------------------------------------------------------------------
@@ -288,6 +459,9 @@ def assignee(params: AssigneeParams, project: Project) -> AssigneeResult:
 def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     """Take an item, or beat the heart of one you hold.
 
+    In a workflow with phases this moves the status too, in the same write, so
+    whoever loses the race for the item loses the move with it.
+
     Refused while someone else holds it and is still heard from; a stale
     assignment is taken over, and the journal says from whom.
 
@@ -321,13 +495,18 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
 
     now = _now()
     took_over = current is not None and current != who
+    status_before, target = entity.status, _destination(entity, params, who)
+    if target is not None:
+        _go(project, entity, target, carrying_on=current == who)
     if current != who:
-        _unset_all(entity)  # a takeover keeps nothing of the previous holder's
-        _write(entity, {HOLDER: who, SINCE: now.date()})
+        _assign(entity, who, now)
         _journal.append_journal(entity, f"assigned to {who}" + (
+            f" ({entity.status})" if entity.status != status_before else "") + (
             f", taking over from {current} (no heartbeat for over {hours}h)"
             if took_over else ""))
-    _write(entity, {SEEN: _stamp(now),
+    if params.queue:  # nobody has started: nothing is heard from them, or of where they work
+        _unset_all(entity, (SEEN, *WHERE.values()))
+    _write(entity, {SEEN: None if params.queue else _stamp(now),
                     **{field: getattr(params, name) for name, field in WHERE.items()}})
     entity.save()
     _views.redraw(project)
@@ -335,7 +514,7 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     report = _send(project, f"assign {ref} to {who}")
     if report is not None and not report.ok:
         raise _lost_the_race(project, ref, who, report.problem)
-    return _result(entity, hours, current, took_over)
+    return _result(entity, hours, current, took_over, status_before)
 
 
 @operation("assignee_clear", params=AssigneeClearParams, result=AssigneeResult,

@@ -205,7 +205,19 @@ def gate_disagreements(store: EntityStore) -> list[Finding]:
     return findings
 
 
+def unheld_items(store: EntityStore) -> list[Finding]:
+    """Items queued for, or being worked on by, nobody."""
+    from .ops.assignee import holder, wants_holder
+
+    return [Finding(kind="unheld", ref=entity.id.text, level="warning",
+                    message=f"is {entity.status} but nobody holds it",
+                    fix=f"szsdlc assignee set {entity.id.text} --who <name>")
+            for entity in store if wants_holder(entity) and holder(entity) is None]
+
+
 def progress_disagreements(store: EntityStore) -> list[Finding]:
+    from .workflow import command_for, suggested_next
+
     findings = []
     for entity in store:
         progress = entity.progress
@@ -215,16 +227,9 @@ def progress_disagreements(store: EntityStore) -> list[Finding]:
             findings.append(Finding(
                 kind="progress-disagreement", ref=entity.id.text, level="warning",
                 message=f"every task is ticked but status is {entity.status}",
-                fix=f"szsdlc set {entity.id.text} "
-                    f"{_close_hint(entity)}",
+                fix=command_for(entity, suggested_next(entity)),
             ))
     return findings
-
-
-def _close_hint(entity: Entity) -> str:
-    from .workflow import suggested_next
-
-    return f"status={suggested_next(entity)}"
 
 
 # ---------------------------------------------------------------------------
@@ -619,6 +624,7 @@ def run(config: Config, store: EntityStore, graph: Graph,
     findings += tombstoned_references(graph)
     findings += converted_but_present(store, graph)
     findings += gate_disagreements(store)
+    findings += unheld_items(store)
     findings += progress_disagreements(store)
     findings += scheduling_findings(config, store, roadmaps)
     findings += uncovered_definitions(store, graph)

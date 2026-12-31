@@ -20,7 +20,7 @@ def check_scheduled(session: Project, entity: Entity, status: str) -> None:
     command, and `validate` would report the same thing as an error.
     """
     from ..roadmap import missing_placement
-    from ..workflow import step_toward
+    from ..workflow import command_for, step_toward
 
     for roadmap in _queries.roadmaps(session).values():
         threshold = roadmap.spec.requires_scheduling.get(entity.type.name)
@@ -33,23 +33,23 @@ def check_scheduled(session: Project, entity: Entity, status: str) -> None:
         raise Refused(
             f"{entity.id.text}: status {entity.status} → {status} blocked, "
             f"{entity.type.name} must be scheduled before it leaves {threshold}.",
-            fix=(f"szsdlc set {entity.id.text} status={hop}" if hop else
+            fix=(command_for(entity, hop) if hop else
                  f"szsdlc schedule {entity.id.text} --horizon {roadmap.spec.horizons[-1]}{named}"),
         )
 
 
-def after_status_change(session: Project, entity: Entity, was_terminal: bool) -> list[str]:
+def after_status_change(session: Project, entity: Entity, before: str | None) -> list[str]:
     """What a status change implies beyond the status, for every command that makes one.
 
     Reaching a terminal state retires the item from every roadmap; leaving one
     is reported. `set` and `drop` both come through here, so a command that
     changes status cannot skip it, which is how `drop` used to leave dropped
-    items scheduled (WI-0053).
+    items scheduled (WI-0053). Who holds it follows the status too.
     """
-    from .assignee import clear_on_terminal
+    from .assignee import follow_status
 
-    notes = retire_from_roadmaps(session, entity) + clear_on_terminal(entity)
-    if was_terminal and not entity.is_terminal:
+    notes = retire_from_roadmaps(session, entity) + follow_status(entity, before)
+    if entity.type.workflow.is_terminal(before or "") and not entity.is_terminal:
         notes += reopen_notes(session, entity)
     return notes
 
