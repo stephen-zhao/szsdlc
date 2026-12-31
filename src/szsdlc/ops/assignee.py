@@ -57,6 +57,8 @@ WHERE = {"session": "assignee_session", "worktree": "assignee_worktree",
 FIELDS = (HOLDER, SINCE, SEEN, *WHERE.values())
 #: Outlives the assignment, so it is not one of `FIELDS`.
 AUTHOR = "finished_by"
+#: Everyone who has had it in work, so that none of them reviews it. Outlives it too.
+WORKERS = "worked_on_by"
 
 
 @dataclass(frozen=True)
@@ -325,8 +327,24 @@ def follow_status(entity: Entity, before: str | None) -> list[str]:
     if holder(entity) is not None:
         if _state(entity).phase == "active":  # starting it is a sign of life
             _write(entity, {SEEN: _stamp(_now())})
+            _remember_worker(entity)
         return [f"assigned to {author}, its author"] if author else []
     return [f"nobody holds it — szsdlc assignee set {entity.id.text} --who <name>"]
+
+
+def did_the_work(entity: Entity, who: str) -> bool:
+    """Has `who` ever had it in work? Then somebody else reviews it."""
+    listed = entity.field(WORKERS) if WORKERS in entity.type.fields else None
+    return who == _text(entity, AUTHOR) or who in (listed if isinstance(listed, list) else ())
+
+
+def _remember_worker(entity: Entity) -> None:
+    """Add the holder to those who worked on it, finished or not."""
+    if (who := holder(entity)) is not None:
+        listed = entity.field(WORKERS) if WORKERS in entity.type.fields else None
+        them = listed if isinstance(listed, list) else []
+        if who not in them:
+            _write(entity, {WORKERS: [*them, who]})
 
 
 def _remember_author(entity: Entity, before: str | None) -> None:
@@ -342,6 +360,7 @@ def _remember_author(entity: Entity, before: str | None) -> None:
         return
     if (who := holder(entity)) is not None:
         _write(entity, {AUTHOR: who})
+        _remember_worker(entity)
 
 
 def clear_on_terminal(entity: Entity, before: str | None = None) -> list[str]:
@@ -551,6 +570,8 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
         _unset_all(entity, (SEEN, *WHERE.values()))
     _write(entity, {SEEN: None if params.queue else _stamp(now),
                     **{field: getattr(params, name) for name, field in WHERE.items()}})
+    if (state := _state(entity)) is not None and state.phase == "active":
+        _remember_worker(entity)
     entity.save()
     _views.redraw(project)
 

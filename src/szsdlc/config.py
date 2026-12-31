@@ -877,13 +877,13 @@ def _check_reviewers(name: str, spec: dict[str, Any], state_name: str) -> None:
     if state.get("approvals", Step.approvals) > state.get("max_reviewers", Step.max_reviewers):
         _fail(f"{skey}.approvals", "more approvals are needed than there may be reviewers.",
               f"raise {skey}.max_reviewers, or lower {skey}.approvals")
-    for field_name in ("reviews", "review_commits", "finished_by"):
+    for field_name in ("reviews", "review_commits", "finished_by", "worked_on_by"):
         field_spec, fkey = (spec.get("fields") or {}).get(field_name), f"entity_types.{name}.fields.{field_name}"
         if not field_spec:
             _fail(f"{skey}.holder", f"{name} has no {field_name} field, which a review is kept in.",
                   f"declare {fkey}")
         if field_name != "finished_by" and field_spec["type"] != "array":
-            _fail(f"{fkey}.type", "a review is kept in it, which takes a list.", f"set {fkey}.type to array")
+            _fail(f"{fkey}.type", "it holds a list.", f"set {fkey}.type to array")
     after = [states[n] for n in state.get("to") or () if n != state_name and not states[n].get("abandoned")]
     if not any(s.get("holder") == "author" for s in after):
         _fail(f"{skey}.to", "nothing here takes the item when a reviewer asks for changes.",
