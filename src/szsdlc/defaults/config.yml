@@ -201,6 +201,10 @@ entity_types:
         type: text
         required: false
         description: Where the assignee works on it — the git branch.
+      finished_by:
+        type: text
+        required: false
+        description: Who last finished a step of it, where its workflow has steps with phases. During review, the author. Written with the status.
       forced_reason:
         type: text
         required: false
@@ -261,6 +265,10 @@ entity_types:
         type: text
         required: false
         description: Where the assignee works on it — the git branch.
+      finished_by:
+        type: text
+        required: false
+        description: Who last finished a step of it, where its workflow has steps with phases. During review, the author. Written with the status.
       forced_reason:
         type: text
         required: false

@@ -205,6 +205,16 @@ def gate_disagreements(store: EntityStore) -> list[Finding]:
     return findings
 
 
+def unheld_items(store: EntityStore) -> list[Finding]:
+    """Items queued for, or being worked on by, nobody."""
+    from .ops.assignee import holder, wants_holder
+
+    return [Finding(kind="unheld", ref=entity.id.text, level="warning",
+                    message=f"is {entity.status} but nobody holds it",
+                    fix=f"szsdlc assignee set {entity.id.text} --who <name>")
+            for entity in store if wants_holder(entity) and holder(entity) is None]
+
+
 def progress_disagreements(store: EntityStore) -> list[Finding]:
     findings = []
     for entity in store:
@@ -619,6 +629,7 @@ def run(config: Config, store: EntityStore, graph: Graph,
     findings += tombstoned_references(graph)
     findings += converted_but_present(store, graph)
     findings += gate_disagreements(store)
+    findings += unheld_items(store)
     findings += progress_disagreements(store)
     findings += scheduling_findings(config, store, roadmaps)
     findings += uncovered_definitions(store, graph)

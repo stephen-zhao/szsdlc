@@ -204,6 +204,18 @@ def step_toward(entity: Entity, target: str) -> str | None:
     return None
 
 
+def command_for(entity: Entity, status: str) -> str:
+    """What to run to move there: `set`, or taking it where nobody has it yet."""
+    from .ops.assignee import lacks_holder
+
+    ref = entity.id.text
+    if not lacks_holder(entity, status):
+        return f"szsdlc set {ref} status={status}"
+    state = entity.type.workflow.states[status]
+    return (f"szsdlc assignee set {ref} --who <name> --step {state.step}"
+            + (" --queue" if state.phase == "queued" else ""))
+
+
 def check(entity: Entity, status: str, force: bool = False) -> bool:
     """Refuse the move to `status`, or return whether `force` was needed.
 
@@ -222,14 +234,14 @@ def check(entity: Entity, status: str, force: bool = False) -> bool:
         legal = [s for s in (here.to if here else ()) if s in step.statuses]
         raise Refused(
             f"{ref}: {status} is a step of {entity.type.name}, not a status.",
-            fix=f"szsdlc set {ref} status={legal[0] if legal else suggested_next(entity)}",
+            fix=command_for(entity, legal[0] if legal else suggested_next(entity)),
             see=f"its statuses: {', '.join(step.statuses)}",
         )
 
     if status not in workflow.states:
         raise Refused(
             f"{ref}: {status!r} is not a status of {entity.type.name}.",
-            fix=f"szsdlc set {ref} status={suggested_next(entity)}",
+            fix=command_for(entity, suggested_next(entity)),
             see=f"statuses: {', '.join(workflow.states)}",
         )
 
@@ -259,7 +271,7 @@ def check(entity: Entity, status: str, force: bool = False) -> bool:
             legal = workflow.states[entity.status or ""].to
             raise Refused(
                 f"{ref}: {entity.status} → {status} is not a legal transition.",
-                fix=(f"szsdlc set {ref} status={legal[0]}" if legal
+                fix=(command_for(entity, legal[0]) if legal
                      else f"szsdlc show {ref}"),
                 see=(f"from {entity.status}: {', '.join(legal)}" if legal
                      else f"{entity.status} is terminal"),
@@ -273,7 +285,7 @@ def check(entity: Entity, status: str, force: bool = False) -> bool:
                        else _alternative(entity, status))
         raise Refused(
             f"{ref}: status {entity.status} → {status} blocked, {gates[0].reason}.",
-            fix=(f"szsdlc set {ref} status={alternative}" if alternative
+            fix=(command_for(entity, alternative) if alternative
                  else gates[0].remedy),
             see=None if len(gates) == 1 else f"also: {gates[1].reason}",
         )

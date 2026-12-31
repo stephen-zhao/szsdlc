@@ -34,18 +34,18 @@ def check_scheduled(session: Project, entity: Entity, status: str) -> None:
         )
 
 
-def after_status_change(session: Project, entity: Entity, was_terminal: bool) -> list[str]:
+def after_status_change(session: Project, entity: Entity, before: str | None) -> list[str]:
     """What a status change implies beyond the status, for every command that makes one.
 
     Reaching a terminal state retires the item from every roadmap; leaving one
     is reported. `set` and `drop` both come through here, so a command that
     changes status cannot skip it, which is how `drop` used to leave dropped
-    items scheduled (WI-0053).
+    items scheduled (WI-0053). Who holds it follows the status too.
     """
-    from .assignee import clear_on_terminal
+    from .assignee import follow_status
 
-    notes = retire_from_roadmaps(session, entity) + clear_on_terminal(entity)
-    if was_terminal and not entity.is_terminal:
+    notes = retire_from_roadmaps(session, entity) + follow_status(entity, before)
+    if entity.type.workflow.is_terminal(before or "") and not entity.is_terminal:
         notes += reopen_notes(session, entity)
     return notes
 

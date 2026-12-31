@@ -67,13 +67,12 @@ def drop(params: DropParams, project: Project) -> DropResult:
         # Only once the move is known to be legal, so a refusal moves nothing.
         entity = relayout(project.config, project.ids, entity, "directory")
     _journal.journal_path(entity)  # refused before the status changes, or not at all
-    was_terminal = entity.is_terminal
     workflow_module.move(entity, status)
     # Kept wherever the type has room: the field holds the latest drop, the
     # journal the history, as `forced_reason` and its journal line do.
     if "dropped_reason" in entity.type.fields:
         entity.set_field("dropped_reason", reason)
-    notes = _status.after_status_change(project, entity, was_terminal)
+    notes = _status.after_status_change(project, entity, before)
     entity.save()
     # After the save, so a failure above leaves no reason for a drop that
     # never happened.

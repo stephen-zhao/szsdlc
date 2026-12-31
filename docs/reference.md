@@ -191,6 +191,7 @@ a caller that should not touch files, such as a viewer.
 
 ```bash
 szsdlc assignee set WI-0042 [--who W] [--session S] [--worktree P] [--branch B]
+                            [--step S] [--queue]     # in a workflow with phases
 szsdlc assignee show WI-0042 [--json]
 szsdlc assignee clear WI-0042 [--who W] [--force --reason "why"]
 szsdlc next --unassigned          # nobody holds it, or its holder went stale
@@ -227,6 +228,40 @@ from, so two agents working one roadmap never both start the same thing.
   `assignee` field; `assigned`, `assignee_seen`, `assignee_session`,
   `assignee_worktree` and `assignee_branch` are written where declared. The
   default `work_item` and `spike` declare them all.
+
+#### In a workflow whose steps have phases
+
+In a [step with phases](#steps-with-phases), who holds an item and its status are
+one fact, so `assignee set` changes both, in one write. Whoever loses a race for
+the item loses the move too.
+
+```bash
+szsdlc assignee set WI-0042 --who mako --step design          # design.active
+szsdlc assignee set WI-0042 --who mako --step design --queue  # design.queued: mako's, to start later
+szsdlc assignee set WI-0042 --who mako                        # starts it, or a heartbeat
+szsdlc set WI-0042 status=design.finished                     # mako is released
+```
+
+- **`--step`** may be left out when the item is in a step already, or when only
+  one that an assignee can have may follow.
+- **Going straight on.** `--step build` by the holder of `design.active` finishes
+  `design`, gates included, and starts `build`. The holder keeps it.
+- **`queued` and `active` need a holder.** `set` refuses to enter them without one.
+  A forced move goes through and says so. After one, or after a `clear`,
+  `validate` warns until someone takes the item.
+- **Released** on reaching `finished`, or a step that is not an assignee's.
+- **Stale** only while `active`. An item that is queued, or waiting for a review
+  or a merge, is nobody's to take over; a person can still clear it.
+- **`finished_by`** is who last finished a step, kept after they are released.
+  During review that is the author.
+
+A step says whose it is with `holder`:
+
+| `holder` | Who has the item there |
+|---|---|
+| `assignee` (default) | whoever takes it, or is given it |
+| `author` | whoever finished the step before; they get it back on entering |
+| `reviewers`, `owner` | not an assignee; `assignee set` is refused |
 
 ### How a role signs what it writes
 
