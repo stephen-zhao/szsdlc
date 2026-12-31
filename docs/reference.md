@@ -479,7 +479,7 @@ defaults are [`defaults/config.yml`](../src/szsdlc/defaults/config.yml),
 written as documentation as much as data.
 
 A status added to a shipped workflow is shown after the one written before it in
-the project's own `states`. An added `terminal` one comes last.
+the project's own `states`, or before the next one when it is written first. An added `terminal` one comes last.
 
 Two keys name a relation rather than hard-code one. `parent_relation` (default
 `parent`) is the grouping axis. `dependency_relation` (default `depends_on`) is

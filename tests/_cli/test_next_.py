@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from szsdlc.cli import main
 from szsdlc.errors import EXIT_BAD_INPUT
 from szsdlc.roadmap import Roadmap
 
@@ -128,3 +129,39 @@ def test_next_who_is_not_combined_with_a_filter(team):
 def test_next_review_needs_a_step_for_reviewers(run, world):
     code, _, err = run("next", "--review")
     assert code == EXIT_BAD_INPUT and "holder: reviewers" in err
+
+
+def test_what_cannot_be_assigned_is_not_free_to_take(make_project, capsys):
+    project = make_project({"entity_types": {"spike": {"fields": {"assignee": None}}}})
+    main(["-C", str(project.root), "new", "spike", "--title", "Look"])
+    capsys.readouterr()
+    for argv in (["--who", "ada"], ["--unassigned"]):
+        assert main(["-C", str(project.root), "next", *argv]) == 0
+        assert capsys.readouterr().out == ""
+
+
+def test_one_review_after_another(make_project, capsys):
+    """A place in the first review is none in the second."""
+    two = {"phases": ["queued", "active"], "holder": "reviewers", "max_reviewers": 1}
+    project = make_project({"entity_types": {"work_item": {"workflow": {"initial": "build", "states": {
+        "_replace": True, "build": {"phases": ["active", "finished"], "to": ["review", "dropped"]},
+        "review": {**two, "to": ["revise", "audit", "dropped"]}, "audit": {**two, "to": ["revise", "done", "dropped"]},
+        "revise": {"phases": ["active"], "to": ["review", "dropped"], "holder": "author"},
+        "done": {"terminal": True}, "dropped": {"terminal": True, "abandoned": True}}}}},
+        "roadmaps": {"roadmap": {"requires_scheduling": {"work_item": "build"}}}})
+
+    def do(*argv):
+        assert main(["-C", str(project.root), *argv]) == 0, capsys.readouterr().err
+        return capsys.readouterr().out
+
+    do("new", "work_item", "--title", "Widget")
+    do("assignee", "set", "WI-0001", "--who", "ada")
+    do("set", "WI-0001", "status=build.finished")
+    do("schedule", "WI-0001", "--horizon", "now")
+    do("review", "claim", "WI-0001", "--who", "mako")
+    assert ids(do("next", "--who", "rose", "--review")) == []
+    do("review", "verdict", "WI-0001", "approve", "--who", "mako", "--at", "a/b#1@1111111")
+    row = json.loads(do("next", "--who", "rose", "--review", "--json"))[0]
+    assert (row["status"], row["reviewers"]) == ("audit.queued", [])
+    do("review", "claim", "WI-0001", "--who", "rose")
+    assert ids(do("next", "--who", "mako", "--review")) == []

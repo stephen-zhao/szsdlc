@@ -14,7 +14,7 @@ from ._listing import DEFAULT_LIMIT, bounded
 from ._project import Project
 from ._registry import operation
 from ._types import Data
-from .assignee import HOLDER, holder, is_free
+from .assignee import holder, is_free
 
 
 @dataclass(frozen=True)
@@ -98,8 +98,7 @@ def list_(params: ListParams, project: Project) -> ListResult:
         entities = [e for e in entities if holder(e) == params.assignee]
     if params.unassigned:
         hours = project.config.assignee_stale_after_hours
-        entities = [e for e in entities if HOLDER in e.type.fields and not e.is_terminal
-                    and is_free(e, hours)]
+        entities = [e for e in entities if not e.is_terminal and is_free(e, hours)]
 
     entities.sort(key=lambda e: (e.id.prefix, e.id.number))
     rows, total = bounded([

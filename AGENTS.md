@@ -77,7 +77,8 @@ szsdlc schedule WI-0042 --horizon now --after WI-0031
 
 `szsdlc next` reads that order, filters to actionable work, and drops anything
 whose blockers are unfinished. It is the answer to "what now"; a listing is
-not.
+not. With `--who` it first lists what that agent already has, blocked or not:
+that work was started, and only new work waits for its blockers.
 
 ## 6. Read the counters before reading anything else
 

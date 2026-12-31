@@ -600,19 +600,21 @@ def deep_merge(base: Any, override: Any) -> Any:
 
 def _as_written(states: dict[str, Any], shipped: Iterable[str], written: Iterable[str]) -> dict[str, Any]:
     """`states`, with each one the project added right after the one it wrote
-    before it, so that a step in the middle of the work is shown there.
+    before it, so that a step in the middle of the work is shown there. One it
+    wrote first goes before the next shipped one.
 
     A terminal one stays at the end: the first of its kind is the one that
     `drop` and finishing use, and that stays the shipped one.
     """
     names, before = list(states), None
-    for name in written:
-        if name not in states:
-            continue
-        terminal = isinstance(states[name], Mapping) and states[name].get("terminal")
-        if before is not None and name not in shipped and not terminal:
+    # Only what has a place of its own can say where another goes.
+    placed = [name for name in written if name in states and (name in shipped or not (
+        isinstance(states[name], Mapping) and states[name].get("terminal")))]
+    following = next((name for name in placed if name in shipped), None)
+    for name in placed:
+        if name not in shipped and following is not None:
             names.remove(name)
-            names.insert(names.index(before) + 1, name)
+            names.insert(names.index(before) + 1 if before else names.index(following), name)
         before = name
     return {name: states[name] for name in names}
 

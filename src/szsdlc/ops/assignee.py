@@ -198,8 +198,8 @@ def _steps_after(entity: Entity) -> list[str]:
 def is_free(entity: Entity, hours: int) -> bool:
     """Is it anybody's to take: held by nobody still heard from, and not in,
     or finished and waiting for, a step that is not an assignee's?"""
-    if holder(entity) is not None:
-        return is_stale(entity, hours)
+    if HOLDER not in entity.type.fields or live_holder(entity, hours) is not None:
+        return False
     state = _state(entity)
     if state is None or state.phase is None:
         return True

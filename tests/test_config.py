@@ -370,10 +370,11 @@ def test_find_project_root_is_a_retired_name(tmp_path):
 
 
 def test_an_added_status_goes_where_the_project_wrote_it(make_project):
-    config = make_project(states("work_item", executing={"to": ["qa", "review", "dropped"]},
-                                 qa={"to": ["review", "dropped"]}, shipped={"terminal": True},
-                                 review={"to": ["executing", "done", "shipped", "dropped"]}))
+    config = make_project(states("work_item", waiting={"to": ["executing"]},
+                                 executing={"to": ["qa", "waiting", "shipped", "dropped"]},
+                                 shipped={"terminal": True}, qa={"to": ["review", "dropped"]}))
     workflow = config.type_for("work_item").workflow
     names = list(workflow.steps)
-    assert names[names.index("executing") + 1] == "qa"
+    at = names.index("executing")
+    assert names[at - 1:at + 2] == ["waiting", "executing", "qa"]
     assert names[-1] == "shipped" and workflow.completed_status == "done"
