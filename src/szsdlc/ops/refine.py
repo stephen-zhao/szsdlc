@@ -76,7 +76,7 @@ def refine(params: RefineParams, project: Project) -> RefineResult:
     after = workflow.completed_status
     if after and before != after:
         idea.set_status(after)
-        clear_on_terminal(idea)  # as every other status change does
+        clear_on_terminal(idea, before)  # as every other status change does
         idea.save()
     _views.redraw(project)
     return RefineResult(child.id.text, idea.id.text, before, idea.status)
