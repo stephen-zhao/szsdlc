@@ -28,8 +28,8 @@ further, and let a person do the merging.
 
 ## Who you are
 
-Two agents using one name would both "hold" the same item, so take none
-without a name of your own. Pass `--who <name>` on every `assignee` command and
+Two agents using one name would both "hold" the same item, so take none without
+a name of your own. Pass `--who <name>` on every `assignee` command and
 on `next`; an exported variable does not survive between your shell commands.
 With `assignee set`, also pass `--session <this session's id>`, so a person can
 see where the work is; and `--worktree` and `--branch` once you work on the code
@@ -42,9 +42,8 @@ Do the first of these that applies, then stop.
 1. **Close what has merged.** Look at the PRs signed with your name: they stay
    yours after the item is released. Once a person has merged every
    repository's PR for an item, close it. Nobody needs to hold it for that.
-2. **Carry on with your own.** `szsdlc next --who <name> --limit 0` lists what
-   you hold first, marked `@<name>`. No rows, or none marked: go to step 3. For
-   the first one you can move:
+2. **Carry on with your own.** `szsdlc next --who <name> --limit 0` lists them
+   first, marked `@<name>`; if none is, go to step 3. For the first you can move:
    - Beat its heart, so nobody takes it over:
      `szsdlc assignee set <ref> --who <name> --session <id>`. If it was only
      queued for you, this also starts it.
@@ -53,15 +52,16 @@ Do the first of these that applies, then stop.
      again (below). It goes back to the same reviewers.
    - Otherwise carry it on: the stage it is in, the next plan task, or its
      PRs' new review comments and failing checks.
-   - If all that is left is somebody else's to do, go on to step 3.
+   - If only others have something left to do, go on to step 3.
 3. **Take a free one.** The rows after your own are free. For the scope, add
    `--horizon <h>` and `--parent <epic>`:
    `szsdlc next --who <name> --horizon <h> --limit 0`. The order,
    dependencies and other holders are already worked out; do not redo that.
-   - Take one whose status ends in `.finished`: that step is done and the next
-     is open. In a workflow without such phases, take one at its type's
-     scheduling threshold (a roadmap's `requires_scheduling` in the project
-     config). Anything earlier still needs a person to groom it.
+   - Take one that has reached its type's scheduling threshold (a roadmap's
+     `requires_scheduling` in the project config); before it, a person still has
+     to groom it. `.finished` means the next step is open; a free `.active` or
+     `.queued` was let go, so finish that step. Without phases, only take one at
+     the threshold itself.
    - A row marked `(stale)` has a holder who went quiet. You may take it over;
      the journal will say so.
    - `szsdlc assignee set <ref> --who <name> --session <id>` takes it. If
@@ -69,8 +69,8 @@ Do the first of these that applies, then stop.
      added. Skip the design step when there is only one sensible way to do it,
      and the planning step when the work is a few tasks. Closing may still ask for
      ticked tasks, so write those few in the item's `plan.md` as you start.
-   - If it is refused because someone took it first, try the next row.
-   - Then do the work in this same tick, to the end of the step if you can.
+   - If someone took it first, try the next row. Otherwise do the work in this
+     same tick, to the end of the step if you can.
 
 ## The project's own workflow
 

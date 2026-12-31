@@ -28,10 +28,11 @@ say what is wrong with it, and record one verdict. You do not fix it.
 
 ## A tick
 
-1. **Find one.** `szsdlc next --who <name> --review --horizon <h> --limit 0`
-   lists the reviews you have not finished first, then those open to you. Add
-   `--parent <epic>` for an epic. Take the first row in scope. It prints nothing
-   when there is nothing to review: stop.
+1. **Find one.** `szsdlc next --who <name> --review --limit 0` lists the reviews
+   you have not finished first, with your name among the `reviewers`. Finish
+   those, wherever the item has moved to since. Otherwise take the first in
+   scope that is open to you, adding `--horizon <h>`, and `--parent <epic>` for
+   an epic. It prints nothing when there is nothing to review: stop.
    If it is refused, this project has no review step: say so and end the loop.
 2. **Claim it.** `szsdlc review claim <ref> --who <name>`. Run it again
    whenever you carry on; it is also your heartbeat. If it is refused, somebody
