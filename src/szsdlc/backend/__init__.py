@@ -1285,11 +1285,6 @@ def project_directory(start: Path | str | None = None) -> Path:
     return project_asset_root(start)
 
 
-def _read_project_sdlc_stores(*, strict: bool = False) -> dict[str, dict]:
-    """The recorded stores alone, keyed by project sdlc root (before WI-0067: by store dir)."""
-    return _read_record(strict=strict)["project_sdlc_stores"]
-
-
 def _registry_path() -> Path:
     _deprecated("szsdlc.backend._registry_path()", "szsdlc.backend._project_sdlc_stores_path()")
     return _project_sdlc_stores_path()
