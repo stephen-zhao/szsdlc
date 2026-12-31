@@ -97,6 +97,17 @@ def _reachable(workflow: Workflow, start: str, without: Container[str] = ()) -> 
     return seen
 
 
+def needs_placement(workflow: Workflow, status: str | None, threshold: str) -> bool:
+    """Is an entity at `status` one that must be on the roadmap?
+
+    For a step, one that is out of it. A status the step does not lead to is on
+    a branch round it, so an entity there never was in it.
+    """
+    step = workflow.phased(threshold)
+    return (bool(has_reached(workflow, status, threshold))
+            and (step is None or status in _reachable(workflow, step.statuses[0])))
+
+
 def missing_placement(workflow: Workflow, before: str | None, after: str,
                       threshold: str) -> bool:
     """Does this move take an entity out of a step it must be scheduled to leave?
@@ -108,7 +119,7 @@ def missing_placement(workflow: Workflow, before: str | None, after: str,
     """
     step = workflow.phased(threshold)
     return (step is not None and before in step.statuses and not workflow.is_terminal(after)
-            and bool(has_reached(workflow, after, threshold)))
+            and needs_placement(workflow, after, threshold))
 
 
 # ---------------------------------------------------------------------------
@@ -482,7 +493,7 @@ def scheduling_findings(config: Config, store: EntityStore,
             for entity in store.of_type(type_name):
                 if entity.is_terminal or entity.id.text in roadmap:
                     continue
-                if has_reached(entity_type.workflow, entity.status, threshold):
+                if needs_placement(entity_type.workflow, entity.status, threshold):
                     when = (f"before it leaves {threshold}" if entity_type.workflow.phased(threshold)
                             else f"from {threshold}")
                     findings.append(Finding(

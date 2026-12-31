@@ -1005,8 +1005,10 @@ def _build_workflow(spec: dict[str, Any]) -> Workflow:
             states[status] = State(
                 name=status,
                 # On to the next phase; out of the step only from the last one.
-                # Giving up on the work is open from any.
-                to=(*following, *given_up) if following else onward,
+                # Giving up on the work is open from any. A step listed in its
+                # own `to` is a way back inside it, never to where the item is.
+                to=((*following, *given_up) if following
+                    else tuple(name for name in onward if name != status)),
                 terminal=bool(raw.get("terminal", False)),
                 abandoned=bool(raw.get("abandoned", False)),
                 requires_artifact=step.requires_artifact if gated else (),

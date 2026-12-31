@@ -200,6 +200,14 @@ def test_a_step_listed_in_its_own_to_can_be_reopened(make_project):
     assert not workflow.can_move("plan.active", "plan.queued")
 
 
+def test_no_status_leads_to_itself(make_project):
+    """`review.active` is both the last phase of its step and a way into it."""
+    config = make_project(pipeline(review={**STEPS["review"], "to": ["review", "revise", "merge", "dropped"]}))
+    states = config.type_for("work_item").workflow.states
+    assert states["review.active"].to[0] == "review.queued"
+    assert not [name for name, state in states.items() if name in state.to]
+
+
 def test_work_can_be_dropped_from_any_phase(run, designing):
     assert run("drop", "WI-0001", "--reason", "not wanted")[0] == 0
     assert designing.status() == "dropped"
@@ -213,7 +221,9 @@ def test_work_can_be_dropped_from_any_phase(run, designing):
 def test_an_item_cannot_leave_the_step_unscheduled(run, item):
     item("groom.active")
     assert "has not reached groom.finished" in run("schedule", "WI-0001", "--horizon", "now")[2]
-    item("groom.finished")
+    err = refused(run, "design.active", "--force", "--reason", "now")
+    assert run(*fix_of(err))[0] == 0  # finishes the step first: only then can it be scheduled
+    assert item.status() == "groom.finished"
     assert run("validate")[0] == 0  # waiting there unscheduled is fine
     err = refused(run, "design.active")
     assert "must be scheduled before it leaves groom" in err
@@ -225,6 +235,8 @@ def test_an_item_cannot_leave_the_step_unscheduled(run, item):
 def test_a_branch_round_the_step_does_not_need_it(make_project, run, item, project):
     make_project(pipeline(idea={"to": ["groom", "quick", "dropped"]}, quick={"to": ["done", "dropped"]}))
     item("quick")
+    assert run("validate")[0] == 0
+    assert run("schedule", "WI-0001", "--horizon", "now")[0] == 0  # but may be
 
 
 def test_validate_reports_an_item_taken_off_after_it_left(run, designing):
