@@ -43,11 +43,11 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
             fix=f"szsdlc show {entity.id.text}",
         )
 
-    extra = entity.artifact_names()
+    extra = entity.folder_summary()
     if extra and not target_type.carries_artifacts:
         raise BadInput(
             f"convert: a {target_type.name} has nowhere to put an artifact, "
-            f"but {entity.id.text} carries {', '.join(extra)}.",
+            f"but {entity.id.text} carries {extra}.",
             fix=f"move or remove those artifacts from {entity.home}, then rerun",
         )
     # Artifacts decide the child's layout when the type leaves it open. The
@@ -73,7 +73,7 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
     # id from dangling, or from being issued again (WI-0108).
     try:
         if entity.home is not None and child.home is not None:
-            for artifact in entity.artifact_files():
+            for artifact in entity.folder_contents():
                 _carry(artifact, child.home / artifact.relative_to(entity.home))
         tombstones = project.ids.tombstones
         tombstones.record(entity.id.text, child.id.text)

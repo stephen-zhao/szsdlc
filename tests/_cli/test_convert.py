@@ -128,6 +128,19 @@ def test_a_link_inside_the_folder_leads_to_the_carried_file(run, project, tmp_pa
     assert sorted(p.name for p in (new / "notes").iterdir()) == ["n.md", "up"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="links need a privilege on Windows")
+def test_only_files_that_can_be_read_are_listed_as_artifacts(run, project):
+    """The viewer opens each one: a folder or a dangling link among them broke its item page."""
+    run("new", "work_item", "--title", "W")
+    item = entities(project).by_text("WI-0001")
+    (item.home / "notes").mkdir()
+    (item.home / "notes" / "n.md").write_text("x", encoding="utf-8")
+    (item.home / "empty.md").mkdir()
+    (item.home / "gone.md").symlink_to("nowhere.md")
+    (item.home / "folder").symlink_to("notes")
+    assert item.artifact_files() == [item.home / "notes" / "n.md"]
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
 def test_a_named_pipe_does_not_stop_a_convert(run, project):
     run("new", "work_item", "--title", "W")
@@ -148,6 +161,7 @@ def test_a_folder_that_cannot_be_read_stops_a_convert_but_not_validate(run, proj
 
     monkeypatch.setattr(os, "scandir", denied)
     assert run("validate")[0] == 0
+    assert entities(project).by_text("WI-0001").artifact_files() == []
     code, _, err = run("convert", "WI-0001", "spike")
     assert code != 0 and "closed cannot be read: Permission denied" in err
     assert (home / "closed").is_dir() and entities(project).by_text("SPK-0001") is None

@@ -62,8 +62,12 @@ def test_files_in_subfolders_count_as_artifacts(run, project):
     for layout in ("section", "file"):
         code, _, err = run("layout", "IDEA-0001", layout)
         assert code == EXIT_BAD_INPUT
-        assert "carries empty/, notes/deep/n.md" in err
+        assert "carries empty/, notes/deep/n.md." in err
     assert (home / "notes" / "deep" / "n.md").is_file() and (home / "entity.md").is_file()
+
+    for number in range(300):
+        (home / "notes" / f"{number:03}.png").write_bytes(b"")
+    assert "notes/003.png and 297 more." in run("layout", "IDEA-0001", "section")[2]
 
 
 def test_an_unknown_layout_is_refused_by_the_parser(run, project):
