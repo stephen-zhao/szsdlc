@@ -12,12 +12,12 @@ from dataclasses import dataclass
 
 from ..errors import BadInput
 from ..model import Entity
-from . import _queries, review
+from . import _queries, _status, review
 from ._listing import NEXT_LIMIT, bounded
 from ._project import Project
 from ._registry import operation
 from ._types import Data
-from .assignee import _who, holder, is_free, is_stale
+from .assignee import _who, can_go_on, holder, is_free, is_stale
 
 
 @dataclass(frozen=True)
@@ -70,8 +70,8 @@ def next_(params: NextParams, project: Project) -> NextResult:
                        fix="set holder: reviewers on a step of entity_types.<type>.workflow.states")
     who = _who(params.who) if params.who is not None else None
     graph = _queries.graph(project)
-    roadmaps = _queries.roadmaps(project, params.roadmap)
-    order = _queries.roadmap_order(roadmaps, params.horizon)
+    every = _queries.roadmaps(project)
+    order = _queries.roadmap_order(_queries.roadmaps(project, params.roadmap), params.horizon)
     parent_id = project.ids.resolve(params.parent).text if params.parent else None
     parent_relation = project.config.data["parent_relation"]
     hours = project.config.assignee_stale_after_hours
@@ -84,7 +84,8 @@ def next_(params: NextParams, project: Project) -> NextResult:
             return False if review.is_open_to(entity, who) else None
         if who is not None and holder(entity) == who:
             return True
-        if (who is not None or params.unassigned) and not is_free(entity, hours):
+        if (who is not None or params.unassigned) and not (
+                is_free(entity, hours) and can_go_on(entity, lambda to: not _status.unplaced_on(every, entity, to))):
             return None
         if params.assignee is not None and holder(entity) != params.assignee:
             return None

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from szsdlc.errors import EXIT_REFUSED
@@ -66,16 +68,20 @@ def test_losing_a_race_withdraws_the_assignment_and_names_the_winner(
     assert "WI-0001  one" in capsys.readouterr().out
 
 
-def test_losing_a_race_loses_the_move_that_came_with_it(machines, workdir, monkeypatch, capsys):
-    """The status is in the same write as the assignment (WI-0135)."""
+def give_build_phases(workdir):
     from szsdlc import backend
 
-    machines("one")
     config = backend.project_sdlc_root(workdir) / ".szsdlc" / "config.yml"
     config.write_text(config.read_text(encoding="utf-8") + (
         "\nentity_types: {work_item: {workflow: {states: {ready: {to: [build, dropped]}, _replace: true,\n"
         "  idea: {to: [groomed]}, groomed: {to: [ready]}, dropped: {terminal: true, abandoned: true},\n"
         "  build: {phases: [queued, active], to: [dropped]}}}}}\n"), encoding="utf-8")
+
+
+def test_losing_a_race_loses_the_move_that_came_with_it(machines, workdir, monkeypatch, capsys):
+    """The status is in the same write as the assignment (WI-0135)."""
+    machines("one")
+    give_build_phases(workdir)
     assert run("sync") == 0
     machines("two")
     assert run("sync") == 0
@@ -89,3 +95,12 @@ def test_losing_a_race_loses_the_move_that_came_with_it(machines, workdir, monke
     assert "assigned to one, who took it first" in capsys.readouterr().err
     assert run("list", "--status", "build.queued", "--assignee", "one") == 0
     assert "WI-0001" in capsys.readouterr().out
+
+
+def test_the_retry_after_a_failed_send_repeats_what_was_asked(machines, workdir, monkeypatch, capsys):
+    machines("one")
+    give_build_phases(workdir)
+    monkeypatch.setattr(assignee_ops, "_send", lambda project, reason: SimpleNamespace(
+        ok=reason.startswith("before"), problem="no network", fix=None))
+    assert run("assignee", "set", "WI-0001", "--who", "one", "--step", "build", "--queue") == EXIT_REFUSED
+    assert "szsdlc assignee set WI-0001 --who one --step build --queue" in capsys.readouterr().err
