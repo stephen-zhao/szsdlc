@@ -224,6 +224,13 @@ def test_claiming_again_takes_a_verdict_back(do):
     assert now(do) == ("review.active", {"mako": "active", "rose": "active"})
 
 
+def test_work_is_sent_back_without_what_the_review_needs_to_end(make):
+    do = make(review={**STATES["review"], "requires_artifact": ["design.md"]})
+    claim(do, "mako")
+    verdict(do, "mako", "request-changes")
+    assert now(do) == ("revise.queued", {"mako": "request-changes"})
+
+
 def test_what_stands_in_the_way_does_not_lose_the_verdict(make):
     do = make(merge={"to": ["done", "dropped"], "requires_artifact": ["design.md"]})
     claim(do, "mako")

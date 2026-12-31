@@ -293,7 +293,8 @@ other's pull requests there.
   `finished_by` did the work and is refused, and so is a claim when every place is
   taken. Claiming again after a verdict takes the verdict back.
 - **It moves once everyone who claimed it has finished.** Any `request-changes`
-  sends it to the step in `to` with `holder: author`. Otherwise it goes to the
+  sends it to the step in `to` with `holder: author`, whether or not it has what
+  the review step itself requires to end. Otherwise it goes to the
   first other entry of `to` that is not `abandoned`, or, with too few approvals,
   stays open to another reviewer. `set` cannot go round this, but the owner can
   force an item to its end.
