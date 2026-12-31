@@ -95,12 +95,71 @@ class State:
     requires_artifact: tuple[str, ...] = ()
     requires_tasks_complete: bool = False
     description: str | None = None
+    #: The step this status belongs to and its phase there. A flat status is a
+    #: step of its own, with no phase.
+    step: str = ""
+    phase: str | None = None
+    #: What to show people. Commands, filters and files use `name`.
+    label: str = ""
+
+
+#: A step's phases, in the one order they are gone through.
+PHASES = ("queued", "active", "finished")
+
+
+@dataclass(frozen=True)
+class Step:
+    """One entry of `workflow.states`, as declared: a flat status, or a step
+    whose statuses are `<step>.<phase>`."""
+
+    name: str
+    #: The phases it has, in order. Empty for a flat status.
+    phases: tuple[str, ...] = ()
+    #: The steps that may follow it.
+    to: tuple[str, ...] = ()
+    requires_artifact: tuple[str, ...] = ()
+    requires_tasks_complete: bool = False
+    #: phase -> what to show people; for a flat status, empty.
+    labels: dict[str, str] = field(default_factory=dict)
+    description: str | None = None
+
+    @property
+    def statuses(self) -> tuple[str, ...]:
+        return tuple(f"{self.name}.{phase}" for phase in self.phases) or (self.name,)
+
+    @property
+    def entries(self) -> tuple[str, ...]:
+        """The statuses an item can come into this step at.
+
+        `active` first: whoever moves an item is usually the one taking it, so
+        it is the better suggestion of the two.
+        """
+        if not self.phases:
+            return (self.name,)
+        return tuple(f"{self.name}.{phase}" for phase in ("active", "queued") if phase in self.phases)
+
+    @property
+    def gated_on_leaving(self) -> bool:
+        """Its gates guard `finished`; with no such phase, the way out."""
+        return bool(self.phases) and "finished" not in self.phases
 
 
 @dataclass(frozen=True)
 class Workflow:
     initial: str
+    #: Every status, by name. A step with phases is already expanded here.
     states: dict[str, State]
+    #: The same workflow as declared, one entry per step, in declared order.
+    steps: dict[str, Step] = field(default_factory=dict)
+
+    def step_of(self, status: str | None) -> Step | None:
+        state = self.states.get(status or "")
+        return self.steps.get(state.step) if state else None
+
+    def phased(self, name: str) -> Step | None:
+        """The step of this name, if it has phases: then the name is no status."""
+        step = self.steps.get(name)
+        return step if step and step.phases else None
 
     def __contains__(self, status: str) -> bool:
         return status in self.states
@@ -701,6 +760,18 @@ def _check_workflow(name: str, spec: dict[str, Any], artifacts: set[str]) -> Non
             _fail(f"{skey}", "a terminal state cannot have outgoing transitions.",
                   f"remove {skey}.to, or set {skey}.terminal to false")
 
+        phases = state.get("phases") or ()
+        if state.get("terminal") and phases:
+            _fail(f"{skey}.phases", "a terminal state has no phases; nothing is left to do in it.",
+                  f"remove {skey}.phases, or set {skey}.terminal to false")
+        if phases and not {"queued", "active"} & set(phases):
+            _fail(f"{skey}.phases", "a step needs a phase to come in at: queued or active.",
+                  f"add active to {skey}.phases, or remove it for a plain status")
+        for phase in state.get("labels") or ():
+            if phase not in phases:
+                _fail(f"{skey}.labels.{phase}", f"{state_name} has no {phase!r} phase.",
+                      f"add {phase} to {skey}.phases, or remove {skey}.labels.{phase}")
+
         if state.get("abandoned") and not state.get("terminal"):
             _fail(f"{skey}.abandoned", "only a terminal state can be abandoned.",
                   f"set {skey}.terminal to true")
@@ -847,11 +918,11 @@ def _check_roadmaps(data: dict[str, Any]) -> None:
                 _fail(key, f"{type_name!r} does not declare schedulable, so it cannot be placed on a roadmap.",
                       f"set entity_types.{type_name}.schedulable to true, or remove {key}")
 
-            states = entity_type["workflow"]["states"]
-            if status not in states:
-                _fail(key, f"{status!r} is not a status of {type_name}.",
-                      f"use one of: {', '.join(sorted(states))}")
-            if (states[status] or {}).get("terminal"):
+            workflow = _build_workflow(entity_type["workflow"])
+            if status not in workflow.states and status not in workflow.steps:
+                _fail(key, f"{status!r} is not a status or a step of {type_name}.",
+                      f"use one of: {', '.join(sorted(workflow.steps))}")
+            if workflow.is_terminal(status):
                 _fail(key, f"{status!r} is terminal; finished work is never scheduled.",
                       f"use a non-terminal status of {type_name}")
 
@@ -883,19 +954,57 @@ def check_semantics(data: dict[str, Any]) -> None:
 
 
 def _build_workflow(spec: dict[str, Any]) -> Workflow:
-    states = {}
-    for name, raw in spec["states"].items():
-        raw = raw or {}
-        states[name] = State(
+    """Resolve the declared steps, and expand each into its statuses.
+
+    Everything that asks where an item may go reads `State.to`, so the rules
+    for moving between phases are written here and nowhere else.
+    """
+    declared = {name: raw or {} for name, raw in spec["states"].items()}
+    steps = {
+        name: Step(
             name=name,
+            phases=(phases := tuple(p for p in PHASES if p in (raw.get("phases") or ()))),
             to=tuple(raw.get("to") or ()),
-            terminal=bool(raw.get("terminal", False)),
-            abandoned=bool(raw.get("abandoned", False)),
             requires_artifact=tuple(raw.get("requires_artifact") or ()),
             requires_tasks_complete=bool(raw.get("requires_tasks_complete", False)),
+            labels={p: _label(name, p, raw.get("labels") or {}) for p in phases},
             description=raw.get("description"),
         )
-    return Workflow(initial=spec["initial"], states=states)
+        for name, raw in declared.items()
+    }
+
+    states = {}
+    for step in steps.values():
+        raw = declared[step.name]
+        onward = tuple(status for name in step.to for status in steps[name].entries)
+        given_up = tuple(name for name in step.to if declared[name].get("abandoned"))
+        for index, status in enumerate(step.statuses):
+            phase = step.phases[index] if step.phases else None
+            following = step.statuses[index + 1:index + 2]
+            gated = phase in (None, "finished")
+            states[status] = State(
+                name=status,
+                # On to the next phase; out of the step only from the last one.
+                # Giving up on the work is open from any. A step listed in its
+                # own `to` is a way back inside it, never to where the item is.
+                to=((*following, *given_up) if following
+                    else tuple(name for name in onward if name != status)),
+                terminal=bool(raw.get("terminal", False)),
+                abandoned=bool(raw.get("abandoned", False)),
+                requires_artifact=step.requires_artifact if gated else (),
+                requires_tasks_complete=step.requires_tasks_complete and gated,
+                description=step.description,
+                step=step.name,
+                phase=phase,
+                label=step.labels[phase] if phase else status,
+            )
+    return Workflow(initial=steps[spec["initial"]].statuses[0], states=states, steps=steps)
+
+
+def _label(step: str, phase: str, given: Mapping[str, str]) -> str:
+    """`queued` is always "To design". The other two are given, never derived:
+    English has no one rule for them (planning, executed, built)."""
+    return f"To {step}" if phase == "queued" else given.get(phase) or f"{step} · {phase}"
 
 
 def _build_entity_type(name: str, spec: dict[str, Any]) -> EntityType:

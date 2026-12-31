@@ -14,6 +14,7 @@ roadmap demands nothing.
 
 from __future__ import annotations
 
+from collections.abc import Container
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -58,32 +59,67 @@ class Placement:
 
 
 def has_reached(workflow: Workflow, current: str | None, target: str) -> bool | None:
-    """Has an entity at `current` reached `target`?
+    """Has an entity at `current` reached `target`, or left it if it is a step?
 
     Answered by reachability rather than by the order states happen to be
-    declared in: an entity has reached `ready` when it is *at* ready, or when
-    ready can no longer be got to by moving forward. That holds for branching
-    workflows, which a declaration-order comparison quietly gets wrong.
+    declared in: an entity has reached `ready` when it is *at* ready, when
+    ready can no longer be got to by moving forward, or when there was no way
+    here but through ready. That holds for branching workflows, which a
+    declaration-order comparison quietly gets wrong, and for ones with a way
+    back, where a later status can still get to an earlier one.
+
+    A step with phases counts once the entity is out of it, not while in it.
 
     Returns None when `current` is outside the workflow entirely — a hand-edited
     status the caller must refuse rather than guess about.
     """
     if current is None or current not in workflow.states:
         return None
-    if current == target:
-        return True
+    step = workflow.phased(target)
+    at = set(step.statuses) if step else {target}
+    if current in at:
+        return step is None
+    return (not at & _reachable(workflow, current)
+            or current not in _reachable(workflow, workflow.initial, without=at))
 
-    seen = {current}
-    frontier = [current]
+
+def _reachable(workflow: Workflow, start: str, without: Container[str] = ()) -> set[str]:
+    """The statuses that can be got to from `start`, itself included, never
+    passing through one of `without`."""
+    if start in without:
+        return set()
+    seen, frontier = {start}, [start]
     while frontier:
-        state = workflow.states[frontier.pop()]
-        for nxt in state.to:
-            if nxt == target:
-                return False
-            if nxt not in seen:
+        for nxt in workflow.states[frontier.pop()].to:
+            if nxt not in seen and nxt not in without:
                 seen.add(nxt)
                 frontier.append(nxt)
-    return True
+    return seen
+
+
+def needs_placement(workflow: Workflow, status: str | None, threshold: str) -> bool:
+    """Is an entity at `status` one that must be on the roadmap?
+
+    For a step, one that is out of it. A status the step does not lead to is on
+    a branch round it, so an entity there never was in it.
+    """
+    step = workflow.phased(threshold)
+    return (bool(has_reached(workflow, status, threshold))
+            and (step is None or status in _reachable(workflow, step.statuses[0])))
+
+
+def missing_placement(workflow: Workflow, before: str | None, after: str,
+                      threshold: str) -> bool:
+    """Does this move take an entity out of a step it must be scheduled to leave?
+
+    Only for a step with phases. A flat threshold is a status one is allowed to
+    be at unscheduled, for as long as `validate` is left to say so. And only a
+    move out of the step: one onto a branch round it could never be made, since
+    an item is not scheduled before it reaches the step.
+    """
+    step = workflow.phased(threshold)
+    return (step is not None and before in step.statuses and not workflow.is_terminal(after)
+            and needs_placement(workflow, after, threshold))
 
 
 # ---------------------------------------------------------------------------
@@ -341,6 +377,10 @@ class Scheduler:
 
         from .workflow import step_toward, suggested_next
 
+        # A step is scheduled from its last phase, so that it can be left.
+        step = entity_type.workflow.phased(threshold)
+        if step is not None:
+            threshold = step.statuses[-1]
         reached = has_reached(entity_type.workflow, entity.status, threshold)
         if reached is None:
             states = ", ".join(entity_type.workflow.states)
@@ -453,12 +493,14 @@ def scheduling_findings(config: Config, store: EntityStore,
             for entity in store.of_type(type_name):
                 if entity.is_terminal or entity.id.text in roadmap:
                     continue
-                if has_reached(entity_type.workflow, entity.status, threshold):
+                if needs_placement(entity_type.workflow, entity.status, threshold):
+                    when = (f"before it leaves {threshold}" if entity_type.workflow.phased(threshold)
+                            else f"from {threshold}")
                     findings.append(Finding(
                         kind="roadmap-missing",
                         ref=entity.id.text,
                         message=(f"is {entity.status} but appears on no roadmap; "
-                                 f"{type_name} must be scheduled from {threshold}."),
+                                 f"{type_name} must be scheduled {when}."),
                         fix=f"szsdlc schedule {entity.id.text} "
                             f"--horizon {roadmap.spec.horizons[-1]}",
                     ))

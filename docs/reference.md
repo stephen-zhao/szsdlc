@@ -322,6 +322,54 @@ szsdlc set WI-0042 status=designed --force --reason "stages renamed"
 Items in `designing` keep their meaning. A project that declares its own
 `work_item` workflow is unaffected.
 
+### Steps with phases
+
+An entry of a workflow's `states` can say who has the work, not only what kind
+of work it is, by declaring `phases`. It is then a *step*, and its statuses are
+`<step>.<phase>`, each one value in the frontmatter:
+
+```yaml
+states:
+  groom:
+    phases: [active, finished]
+    to: [design, dropped]
+  design:
+    phases: [queued, active, finished]
+    to: [build, dropped]
+    requires_artifact: [design.md]
+    labels: {active: designing, finished: designed}
+  build:
+    phases: [queued, active]
+    to: [done, dropped]
+```
+
+| Phase | Means | Shown as |
+|---|---|---|
+| `queued` | someone has it and has not started | `To design`, always |
+| `active` | someone is working on it | `labels.active`, or `design · active` |
+| `finished` | nobody has it, and the next step is open | `labels.finished`, or `design · finished` |
+
+Labels are for display. Commands, filters and files use the status.
+
+- **Inside a step** the order is fixed: queued, active, finished, without those
+  the step does not have.
+- **Out of a step** only from its last phase, into `queued` or `active` of a step
+  in `to`, or to a plain status. An `abandoned` status in `to` can be reached
+  from any phase.
+- **A step's gates** are checked on entering `finished`. A step without that
+  phase is checked on leaving it by a move in `to`, though not to an `abandoned`
+  status.
+- **To allow going back inside a step,** list the step in its own `to`.
+- **`requires_scheduling`** can name a step: `work_item: groom` means an item can
+  be scheduled from the step's last phase, and `set` refuses to take it out of
+  the step until it is, with `--force` or without.
+
+Adding `phases` to a status that items are already in renames it, so `validate`
+reports them. Move each with `set <ref> status=<step>.<phase> --force --reason ..`.
+
+An entry without `phases` is a plain status, and nothing about it changes. The
+shipped workflows have none.
+
 ## Configuration
 
 `.szsdlc/config.yml` is deep-merged over the shipped defaults, so a project can

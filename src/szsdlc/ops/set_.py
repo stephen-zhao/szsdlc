@@ -125,6 +125,8 @@ def set_(params: SetParams, project: Project) -> SetResult:
 
         if field == "status":
             was_terminal = entity.is_terminal
+            workflow_module.check(entity, raw, force=params.force)
+            _status.check_scheduled(project, entity, raw)
             transition = workflow_module.move(entity, raw, force=params.force)
             if transition.forced:
                 assert reason is not None

@@ -40,11 +40,14 @@ def _settled_status(entity_type: EntityType) -> str | None:
     """The last non-terminal status: a definition that is fully valid.
 
     Read off the workflow rather than named, so the "an approved requirement
-    nobody implements" rule works for a project that calls it `ratified`.
+    nobody implements" rule works for a project that calls it `ratified`. None
+    where that is a phase still under way: such a type has no settled status.
     """
-    non_terminal = [name for name, state in entity_type.workflow.states.items()
+    non_terminal = [state for state in entity_type.workflow.states.values()
                     if not state.terminal]
-    return non_terminal[-1] if non_terminal else None
+    if not non_terminal or non_terminal[-1].phase in ("queued", "active"):
+        return None
+    return non_terminal[-1].name
 
 
 # ---------------------------------------------------------------------------
