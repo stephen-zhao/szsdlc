@@ -101,6 +101,8 @@ def test_an_installed_szsdlc_wins_and_keeps_its_exit_code(tmp_path):
     installed = launcher("--version")
     assert (installed.stdout.strip(), installed.returncode) == (szsdlc.__version__, 0), installed.stderr
     assert launcher("no-such-command").returncode == EXIT_BAD_INPUT
+    launcher.env["ERRORLEVEL"] = "0"  # what cmd would read in place of the real one
+    assert launcher("no-such-command").returncode == EXIT_BAD_INPUT
     assert not launcher.data.exists()  # nothing was built
 
 

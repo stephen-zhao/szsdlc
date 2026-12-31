@@ -1,5 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
+rem A variable of this name, set by the caller, would hide the real exit status.
+set "ERRORLEVEL="
 rem szsdlc launcher for cmd.exe and PowerShell on Windows.
 rem
 rem Resolution order, and why it is here rather than in the package:
