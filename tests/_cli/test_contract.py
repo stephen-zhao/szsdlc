@@ -30,6 +30,7 @@ from szsdlc.cli import COMMANDS, HIDDEN_COMMANDS, build_parser, main
 from szsdlc.errors import (
     EXIT_BAD_INPUT,
     EXIT_CONFIG,
+    EXIT_INVALID,
     EXIT_REFUSED,
     InternalError,
 )
@@ -475,12 +476,14 @@ def test_output_survives_a_non_utf8_console(tmp_path, monkeypatch):
 @pytest.mark.parametrize("argv,status", [
     (["list"], 141), (["next"], 141), (["backend"], 141), (["capture", "nobody reads this"], 141),
     (["set", "--help"], 141),
-    (["show", "WI-0099"], EXIT_BAD_INPUT),  # a refusal keeps its own
+    (["show", "WI-0099"], EXIT_BAD_INPUT), (["validate"], EXIT_INVALID),  # a failure keeps its own
 ], ids=lambda value: value[0] if isinstance(value, list) else "")
 def test_a_closed_pipe_ends_a_command_quietly(tmp_path, argv, status, unbuffered):
     """`szsdlc list | head -1`: not a fault, and what follows the report still happens (WI-0127)."""
     root = build_project(tmp_path).root
     assert main(["-C", str(root), "render"]) == 0
+    if argv == ["validate"]:
+        (root / "views" / "inbox.md").write_text("out of date\n", encoding="utf-8")
     reader, writer = os.pipe()
     os.close(reader)
     try:

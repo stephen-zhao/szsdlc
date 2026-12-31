@@ -210,7 +210,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     _output.begin()
     try:
         status = run(argv)
-        return EXIT_OUTPUT_CLOSED if _output.was_cut_short() else status
+        # A failed `validate` still says so: only a success is replaced.
+        return EXIT_OUTPUT_CLOSED if _output.was_cut_short() and not status else status
     except SzsdlcError as exc:
         print(exc.render(), file=sys.stderr)
         return exc.exit_code

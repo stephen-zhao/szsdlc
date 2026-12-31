@@ -272,7 +272,7 @@ encoding and must never be what a caller falls into by accident.
 Exit codes distinguish the cases a caller would branch on: `2` bad input, `3`
 refused, `4` validation failed, `5` configuration error. `141` means that the
 reader of its output stopped early, as in `szsdlc list | head -1`: the command
-still did all its work.
+still did all its work. A failure keeps its own code.
 
 ### The work item stages
 
