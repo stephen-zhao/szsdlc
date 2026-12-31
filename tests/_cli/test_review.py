@@ -105,8 +105,36 @@ def test_reviewers_up_to_the_most_allowed(do):
 
 
 def test_nobody_reviews_their_own_work(do):
-    assert "ada did the work" in claim(do, "ada", code=EXIT_REFUSED)
+    assert "ada worked on it" in claim(do, "ada", code=EXIT_REFUSED)
     assert now(do) == ("build.finished", {})
+
+
+def test_nor_does_anyone_who_had_a_hand_in_it(do):
+    """ada built it. bob starts on the changes and lets go, and cy finishes them."""
+    claim(do, "mako", "rose")
+    verdict(do, "mako", "request-changes")
+    verdict(do, "rose", "request-changes")
+    do("assignee", "clear", "WI-0001", "--who", "ada")
+    for who in ("bob", "rose", "cy"):  # rose takes a hand in it too, and loses the place
+        do("assignee", "set", "WI-0001", "--who", who)
+        if who != "cy":
+            do("assignee", "clear", "WI-0001", "--who", who)
+    do("set", "WI-0001", "status=review.queued")
+    assert now(do) == ("review.queued", {"mako": "queued"})
+    for who in ("ada", "bob", "rose", "cy"):
+        assert f"{who} worked on it" in claim(do, who, code=EXIT_REFUSED)
+    claim(do, "dee")
+
+
+def test_having_it_queued_is_not_working_on_it(do):
+    claim(do, "mako")
+    verdict(do, "mako", "request-changes")
+    do("assignee", "clear", "WI-0001", "--who", "ada")
+    do("assignee", "set", "WI-0001", "--who", "bob", "--queue")
+    do("assignee", "clear", "WI-0001", "--who", "bob")
+    do("assignee", "set", "WI-0001", "--who", "ada")
+    do("set", "WI-0001", "status=review.queued")
+    claim(do, "bob")
 
 
 def test_work_still_in_someones_hands_is_not_up_for_review(do):

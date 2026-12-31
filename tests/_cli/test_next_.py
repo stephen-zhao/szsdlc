@@ -91,6 +91,14 @@ def test_next_shows_what_one_has_and_what_is_up_for_review_though_blocked(team):
     assert ids(team("next", "--who", "mako", "--review")) == [4, 3]
 
 
+def test_nobody_is_offered_the_review_of_what_they_worked_on(team):
+    """bob designed it and ada built it; only the last of them is its author."""
+    team("assignee", "set", "WI-0009", "--who", "ada", "--step", team.at("build"))
+    team("set", "WI-0009", f"status={team.at('build.finished')}")
+    offered = {who: 9 in ids(team("next", "--who", who, "--review")) for who in ("ada", "bob", "mako")}
+    assert offered == {"ada": False, "bob": False, "mako": True}
+
+
 def test_a_finished_review_is_no_longer_the_reviewers_to_do(team):
     team("review", "verdict", "WI-0007", "approve", "--who", "rose", "--at", "a/b#7@1111111")
     assert 7 not in ids(team("next", "--who", "rose", "--review"))

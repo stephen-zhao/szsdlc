@@ -258,6 +258,8 @@ szsdlc set WI-0042 status=design.finished                     # mako is released
   or a merge, is nobody's to take over; a person can still clear it.
 - **`finished_by`** is who last finished a step, kept after they are released.
   During review that is the author.
+- **`worked_on_by`** is everyone who has had the item `active` in any step, whether
+  or not they finished it. None of them may [review](#who-reviews-it-review) it.
 
 A step says whose it is with `holder`:
 
@@ -294,9 +296,9 @@ The verdicts are `approve`, `approve-with-comments` and `request-changes`. They
 are kept here because agents that share one forge account cannot approve each
 other's pull requests there.
 
-- **Claiming** an item that is open for review moves it to `active`. Whoever is in
-  `finished_by` did the work and is refused, and so is a claim when every place is
-  taken. Claiming again after a verdict takes the verdict back. `leave` does not:
+- **Claiming** an item that is open for review moves it to `active`. Everyone in
+  `worked_on_by` is refused, also after somebody else has made the changes a
+  reviewer asked for, and so is a claim when every place is taken. Claiming again after a verdict takes the verdict back. `leave` does not:
   it is refused for whoever asked for changes, until the review ends.
 - **It moves once everyone who claimed it has finished.** Any `request-changes`
   sends it to the step in `to` with `holder: author`, whether or not it has what
@@ -321,8 +323,8 @@ other's pull requests there.
   dependencies do not hide them.
 - **Sent at once** and safe against races, as an assignment is. Whoever loses
   decides again on the latest, so they still get a place if there is one.
-- **Opt-in by declaration.** The type declares `reviews`, `review_commits` and
-  `finished_by`, as the default `work_item` and `spike` do.
+- **Opt-in by declaration.** The type declares `reviews`, `review_commits`,
+  `finished_by` and `worked_on_by`, as the default `work_item` and `spike` do.
 
 ### How a role signs what it writes
 
