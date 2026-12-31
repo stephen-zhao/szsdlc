@@ -128,6 +128,9 @@ class Step:
     description: str | None = None
     #: One of `HOLDERS`.
     holder: str = "assignee"
+    #: With `holder: reviewers`: the approvals it takes, and who may review at once.
+    approvals: int = 1
+    max_reviewers: int = 2
 
     @property
     def assignable(self) -> bool:
@@ -171,6 +174,17 @@ class Workflow:
         """The step of this name, if it has phases: then the name is no status."""
         step = self.steps.get(name)
         return step if step and step.phases else None
+
+    def after_review(self, step: Step, changes: bool) -> str:
+        """The status a review sends an item to: its author's step when changes
+        were asked for, else the first other one that is not giving up."""
+        for name in step.to:
+            following = self.steps[name]
+            if name == step.name or (following.holder == "author") != changes:
+                continue
+            if not self.states[following.statuses[0]].abandoned:
+                return f"{name}.queued" if "queued" in following.phases else following.entries[0]
+        raise LookupError(step.name)  # pragma: no cover - refused in `_check_reviewers`
 
     def __contains__(self, status: str) -> bool:
         return status in self.states
@@ -786,6 +800,7 @@ def _check_workflow(name: str, spec: dict[str, Any], artifacts: set[str]) -> Non
             if missing:
                 _fail(f"{skey}.holder", f"{name} has no {missing[0]} field, so its author is not known.",
                       f"declare entity_types.{name}.fields.{missing[0]}")
+        _check_reviewers(name, spec, state_name)
         for phase in state.get("labels") or ():
             if phase not in phases:
                 _fail(f"{skey}.labels.{phase}", f"{state_name} has no {phase!r} phase.",
@@ -822,6 +837,34 @@ def _check_workflow(name: str, spec: dict[str, Any], artifacts: set[str]) -> Non
     if orphans:
         _fail(f"{base}.states", f"unreachable from {workflow['initial']!r}: {', '.join(orphans)}.",
               f"add a transition into {orphans[0]}, or remove it")
+
+
+def _check_reviewers(name: str, spec: dict[str, Any], state_name: str) -> None:
+    states = {n: s or {} for n, s in spec["workflow"]["states"].items()}
+    state, skey = states[state_name], f"entity_types.{name}.workflow.states.{state_name}"
+    if state.get("holder") != "reviewers":
+        for key in ("approvals", "max_reviewers"):
+            if key in state:
+                _fail(f"{skey}.{key}", "only a step that is its reviewers' counts them.",
+                      f"set {skey}.holder to reviewers, or remove {skey}.{key}")
+        return
+    if set(state["phases"]) != {"queued", "active"}:
+        _fail(f"{skey}.phases", "reviewers claim an item and come back to it, and their verdicts finish the step.",
+              f"set {skey}.phases to [queued, active]")
+    if state.get("approvals", Step.approvals) > state.get("max_reviewers", Step.max_reviewers):
+        _fail(f"{skey}.approvals", "more approvals are needed than there may be reviewers.",
+              f"raise {skey}.max_reviewers, or lower {skey}.approvals")
+    for field_name in ("reviews", "review_commits", "finished_by"):
+        if field_name not in (spec.get("fields") or {}):
+            _fail(f"{skey}.holder", f"{name} has no {field_name} field, which a review is kept in.",
+                  f"declare entity_types.{name}.fields.{field_name}")
+    after = [states[n] for n in state.get("to") or () if n != state_name and not states[n].get("abandoned")]
+    if not any(s.get("holder") == "author" for s in after):
+        _fail(f"{skey}.to", "nothing here takes the item when a reviewer asks for changes.",
+              f"add a step with holder: author to {skey}.to")
+    if all(s.get("holder") == "author" for s in after):
+        _fail(f"{skey}.to", "nothing here takes the item once it is approved.",
+              f"add the step or status that follows an approval to {skey}.to")
 
 
 def _check_relations(data: dict[str, Any]) -> None:
@@ -988,7 +1031,9 @@ def _build_workflow(spec: dict[str, Any]) -> Workflow:
             requires_tasks_complete=bool(raw.get("requires_tasks_complete", False)),
             labels={p: _label(name, p, raw.get("labels") or {}) for p in phases},
             description=raw.get("description"),
-            holder=raw.get("holder") or "assignee",
+            holder=raw.get("holder") or Step.holder,
+            approvals=raw.get("approvals", Step.approvals),
+            max_reviewers=raw.get("max_reviewers", Step.max_reviewers),
         )
         for name, raw in declared.items()
     }

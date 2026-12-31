@@ -215,6 +215,15 @@ def unheld_items(store: EntityStore) -> list[Finding]:
             for entity in store if wants_holder(entity) and holder(entity) is None]
 
 
+def idle_reviews(store: EntityStore) -> list[Finding]:
+    """Items in review that no reviewer is going to finish as they stand."""
+    from .ops.review import idle
+
+    return [Finding(kind="unheld", ref=entity.id.text, level="warning",
+                    message=f"is {entity.status} but nobody is reviewing it", fix=fix)
+            for entity in store if (fix := idle(entity)) is not None]
+
+
 def progress_disagreements(store: EntityStore) -> list[Finding]:
     from .workflow import command_for, suggested_next
 
@@ -625,6 +634,7 @@ def run(config: Config, store: EntityStore, graph: Graph,
     findings += converted_but_present(store, graph)
     findings += gate_disagreements(store)
     findings += unheld_items(store)
+    findings += idle_reviews(store)
     findings += progress_disagreements(store)
     findings += scheduling_findings(config, store, roadmaps)
     findings += uncovered_definitions(store, graph)

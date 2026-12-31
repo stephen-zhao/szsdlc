@@ -30,7 +30,7 @@ def test_init_is_the_clis_alone_and_location_is_https():
 def test_queries_are_queries_and_mutations_are_mutations():
     queries = {n for n, op in ops.OPERATIONS.items() if op.kind == "query"}
     assert queries == {"show", "list", "next", "inbox", "trace", "context", "standards",
-                       "validate", "backend", "project_sdlc_stores", "location", "assignee"}
+                       "validate", "backend", "project_sdlc_stores", "location", "assignee", "review"}
 
 
 def test_call_takes_a_mapping_and_a_path(root):

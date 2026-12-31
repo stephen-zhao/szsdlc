@@ -76,6 +76,10 @@ def gates_between(entity: Entity, status: str) -> list[Gate]:
             and target.step != step.name and not target.abandoned
             and workflow.can_move(entity.status or "", status)):
         gates = _unmet(entity, step) + gates
+        if step.holder == "reviewers" and workflow.steps[target.step].holder != "author":
+            from .ops.review import unmet_approval
+
+            gates = unmet_approval(entity, step) + gates
     return gates
 
 
@@ -212,6 +216,8 @@ def command_for(entity: Entity, status: str) -> str:
     if not lacks_holder(entity, status):
         return f"szsdlc set {ref} status={status}"
     state = entity.type.workflow.states[status]
+    if entity.type.workflow.steps[state.step].holder == "reviewers":
+        return f"szsdlc review claim {ref} --who <name>"
     return (f"szsdlc assignee set {ref} --who <name> --step {state.step}"
             + (" --queue" if state.phase == "queued" else ""))
 

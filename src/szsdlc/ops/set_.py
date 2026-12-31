@@ -15,6 +15,7 @@ from ._precondition import entity_for
 from ._project import Project
 from ._registry import operation
 from ._types import Data
+from .review import FIELDS as REVIEW_FIELDS
 
 
 #: C3 — one job per command. These have their own verbs, and composing them on
@@ -27,6 +28,7 @@ DELEGATED_FIELDS = {
 #: An assignment is a lock, not a field: `set` would write over someone
 #: else's hold, and around the race-safe send.
 DELEGATED_FIELDS.update({field: "szsdlc assignee set {ref} --who <name>" for field in ASSIGNEE_FIELDS})
+DELEGATED_FIELDS.update({field: "szsdlc review show {ref}" for field in REVIEW_FIELDS})
 
 
 @dataclass(frozen=True)

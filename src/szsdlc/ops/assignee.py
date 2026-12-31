@@ -256,15 +256,22 @@ def check_held(entity: Entity, status: str) -> None:
     from ..workflow import command_for
 
     if lacks_holder(entity, status):
-        raise Refused(f"{entity.id.text}: status {entity.status} → {status} blocked, nobody holds it.",
+        whom = "nobody holds it" if wants_holder(entity, status) else "no reviewer has started"
+        raise Refused(f"{entity.id.text}: status {entity.status} → {status} blocked, {whom}.",
                       fix=command_for(entity, status))
 
 
 def lacks_holder(entity: Entity, status: str) -> bool:
     """Would it be at `status` with nobody holding it? An author gets it back."""
+    step, state = entity.type.workflow.step_of(status), _state(entity, status)
+    if step is not None and step.holder == "reviewers":
+        from .review import reviewers
+
+        # `queued` with nobody named is how work is handed over for review.
+        return state.phase == "active" and not any(r.phase == "active" for r in reviewers(entity))
     if not wants_holder(entity, status) or holder(entity) is not None:
         return False
-    return entity.type.workflow.step_of(status).holder != "author" or not _text(entity, AUTHOR)
+    return step.holder != "author" or not _text(entity, AUTHOR)
 
 
 def follow_status(entity: Entity, before: str | None) -> list[str]:
@@ -343,8 +350,10 @@ def _destination(entity: Entity, params: AssigneeSetParams, who: str) -> str | N
         raise BadInput(f"assignee set: {name!r} is not a step with phases of {entity.type.name}.",
                        fix=_again(ref, params, who, options[0]) if options else f"szsdlc show {ref}")
     if not step.assignable:
-        whose = "its reviewers" if step.holder == "reviewers" else f"the {step.holder}"
-        raise Refused(f"{ref}: {name} is for {whose}, not an assignee.", fix=f"szsdlc show {ref}")
+        if step.holder == "reviewers":
+            raise Refused(f"{ref}: {name} is for its reviewers, not an assignee.",
+                          fix=f"szsdlc review claim {ref} --who {shlex.quote(who)}")
+        raise Refused(f"{ref}: {name} is for the {step.holder}, not an assignee.", fix=f"szsdlc show {ref}")
     if params.queue and "queued" not in step.phases:
         raise BadInput(f"assignee set: {name} has no queued phase, so an item is only taken, not given.",
                        fix=f"szsdlc assignee set {ref} --who {shlex.quote(who)} --step {name}")
@@ -407,16 +416,16 @@ def _take_in(project: Project, ref: str) -> Project:
     """
     report = _send(project, f"before assigning {ref}")
     if report is not None and not report.ok:
-        raise Refused(f"assignee: cannot see others' assignments: {report.problem}",
+        raise Refused(f"{ref}: cannot see what others have sent: {report.problem}",
                       fix=report.fix or "szsdlc sync")
     return Project(str(project.config.root))
 
 
-def _lost_the_race(project: Project, ref: str, who: str, problem: str | None) -> Refused:
-    """The send was refused: replace ours with the latest and say who holds it.
+def _withdraw(project: Project, ref: str, problem: str | None) -> None:
+    """The send was refused: replace what was written here with the latest.
 
     `_take_in` sent everything else first, so the only unsent change the
-    refresh can replace is this assignment.
+    refresh can replace is this one.
     """
     from .. import backend as backend_module
 
@@ -425,9 +434,14 @@ def _lost_the_race(project: Project, ref: str, who: str, problem: str | None) ->
         refreshed = backend_module.refresh(store)
         if not refreshed.ok:
             # Neither sent nor withdrawn: say so, rather than guess at a race.
-            return Refused(f"assignee: {ref} was not sent ({problem}), and the store "
-                           f"could not be refreshed: {refreshed.problem}",
-                           fix=refreshed.fix or "szsdlc refresh --force")
+            raise Refused(f"{ref} was not sent ({problem}), and the store "
+                          f"could not be refreshed: {refreshed.problem}",
+                          fix=refreshed.fix or "szsdlc refresh --force")
+
+
+def _lost_the_race(project: Project, ref: str, who: str, problem: str | None) -> Refused:
+    """Withdraw the assignment, and say who holds the item."""
+    _withdraw(project, ref, problem)
     try:
         latest = holder(Project(str(project.config.root)).entity(ref))
     except SzsdlcError:  # the refusal below is the useful part either way

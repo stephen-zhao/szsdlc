@@ -72,12 +72,13 @@ def who(args: argparse.Namespace) -> str:
     found = args.who or os.environ.get(WHO_VARIABLE)
     if found:
         return found
-    fix = f"szsdlc assignee {args.subcommand} {args.ref} --who <name>"
+    verdict = f" {args.verdict}" if getattr(args, "verdict", None) else ""
+    fix = f"szsdlc {args.command} {args.subcommand} {args.ref}{verdict} --who <name>"
     if backend.in_claude_turn():
-        raise BadInput(f"assignee: inside an agent's turn, say who you are: no --who or ${WHO_VARIABLE}.", fix=fix)
+        raise BadInput(f"{args.command}: inside an agent's turn, say who you are: no --who or ${WHO_VARIABLE}.", fix=fix)
     found = _git("config", "user.name")
     if not found:
-        raise BadInput(f"assignee: no name to act as: no --who, ${WHO_VARIABLE} or git user.name.", fix=fix)
+        raise BadInput(f"{args.command}: no name to act as: no --who, ${WHO_VARIABLE} or git user.name.", fix=fix)
     return found
 
 

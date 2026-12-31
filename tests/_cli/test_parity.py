@@ -54,6 +54,13 @@ SAMPLES = {
                      "assignee_set"),
     "assignee clear": (["assignee", "clear", "WI-0001", "--who", "a", "--force",
                         "--reason", "r"], "assignee_clear"),
+    "review show": (["review", "show", "WI-0001"], "review"),
+    "review claim": (["review", "claim", "WI-0001", "--who", "a", "--step", "review"], "review_claim"),
+    "review verdict": (["review", "verdict", "WI-0001", "approve", "--who", "a", "--at", "r#1@abcdef0",
+                        "--at", "r#2@abcdef0"], "review_verdict"),
+    "review update": (["review", "update", "WI-0001", "--at", "r#1@abcdef0", "--without", "r#2"],
+                      "review_update"),
+    "review leave": (["review", "leave", "WI-0001", "--who", "a"], "review_leave"),
 }
 
 
