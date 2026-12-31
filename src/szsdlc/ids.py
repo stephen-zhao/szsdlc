@@ -17,8 +17,8 @@ listing.
 
 **Nothing is renumbered, ever.** A converted entity leaves a tombstone so its
 old id keeps resolving *and* stays allocated. Allocation therefore considers
-tombstones as well as live entities: an id whose entity has moved away must
-never be handed out again.
+tombstones as well as live entities: an id whose entity has moved away, or that
+one has moved to, must never be handed out again.
 
 Lookups are tolerant — any padding, any case, so ``szsdlc show wi-42`` resolves
 ``WI-0042`` — while everything written to disk is canonical.
@@ -343,14 +343,18 @@ class IdSpace:
         return found
 
     def numbers(self, entity_type: EntityType | str) -> set[int]:
-        """Numbers already spoken for: live entities plus retired ids."""
+        """Numbers already spoken for: live entities, and both sides of every tombstone.
+
+        The id a tombstone points to counts even when its entity is missing.
+        Issued again, it would make the old id mean an unrelated entity (WI-0122).
+        """
         et = (entity_type if not isinstance(entity_type, str)
               else self.config.type_for(entity_type))
         used = {entity_id.number for entity_id in self.entries(et)}
-        for old in self.tombstones.mapping:
-            retired = self.parse_leading(old)
-            if retired is not None and retired.prefix == et.prefix:
-                used.add(retired.number)
+        for named in (*self.tombstones.mapping, *self.tombstones.mapping.values()):
+            entity_id = self.parse_leading(named)
+            if entity_id is not None and entity_id.prefix == et.prefix:
+                used.add(entity_id.number)
         return used
 
     # -- allocation ---------------------------------------------------------
