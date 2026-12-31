@@ -53,3 +53,8 @@ def test_an_empty_project_still_reports_its_counters(run, project):
     assert code == 0
     assert "entities 0" in output
     assert "in flight" not in output
+
+
+def test_context_counts_work_in_flight_by_phase(team):
+    output = team("context")
+    assert "in flight (2 queued, 3 active, 2 finished):" in output

@@ -16,6 +16,8 @@ class InFlightRow(Data):
     id: str
     status: str | None
     title: str
+    step: str | None = None
+    phase: str | None = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,6 @@ def context(params: ContextParams, project: Project) -> ContextResult:
     return ContextResult(
         text=context_module.render(built),
         counters={label: value for label, value, _ in built.counters.rows()},
-        in_flight=tuple(InFlightRow(e.id.text, e.status, e.title) for e in built.in_flight),
+        in_flight=tuple(InFlightRow(e.id.text, e.status, e.title, *_queries.place(e)) for e in built.in_flight),
         current_entity=built.current_entity, current_task=built.current_task,
     )

@@ -187,6 +187,27 @@ def wants_holder(entity: Entity, status: str | None = None) -> bool:
             and step.assignable and state.phase in ("queued", "active"))
 
 
+def _steps_after(entity: Entity) -> list[str]:
+    """The steps an assignee can take it on to from the one it is in."""
+    workflow = entity.type.workflow
+    here = workflow.step_of(entity.status)
+    return [name for name in (here.to if here else ())
+            if name != here.name and workflow.steps[name].assignable]
+
+
+def is_free(entity: Entity, hours: int) -> bool:
+    """Is it anybody's to take: held by nobody still heard from, and not in,
+    or finished and waiting for, a step that is not an assignee's?"""
+    if holder(entity) is not None:
+        return is_stale(entity, hours)
+    state = _state(entity)
+    if state is None or state.phase is None:
+        return True
+    if state.phase == "finished":
+        return bool(_steps_after(entity))
+    return entity.type.workflow.steps[state.step].assignable
+
+
 def _result(entity: Entity, hours: int, before: str | None = None,
             took_over: bool = False, status_before: str | None = None) -> AssigneeResult:
     return AssigneeResult(
@@ -328,9 +349,7 @@ def _destination(entity: Entity, params: AssigneeSetParams, who: str) -> str | N
     workflow, ref, here = entity.type.workflow, entity.id.text, _state(entity)
     if here is None:
         return None
-    current = workflow.steps[here.step]
-    options = [name for name in current.to
-               if name != current.name and workflow.steps[name].assignable]
+    current, options = workflow.steps[here.step], _steps_after(entity)
     name = params.step
     if name is None and here.phase in ("queued", "active"):
         name = here.step

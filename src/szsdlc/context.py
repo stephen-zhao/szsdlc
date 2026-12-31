@@ -15,7 +15,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
-from .config import Config
+from .config import PHASES, Config
 from .graph import Graph
 from .model import Entity, EntityStore
 from .roadmap import Roadmap, has_reached, load_all as load_roadmaps
@@ -204,7 +204,10 @@ def render(context: Context, *, cap: int = CONTEXT_CHAR_CAP, limit: int = 8) -> 
     lines: list[str] = []
 
     if context.in_flight:
-        lines.append("in flight:")
+        phases = [state.phase for e in context.in_flight
+                  if (state := e.type.workflow.states.get(e.status or "")) and state.phase]
+        counts = ", ".join(f"{phases.count(phase)} {phase}" for phase in PHASES if phase in phases)
+        lines.append(f"in flight ({counts}):" if counts else "in flight:")
         shown = context.in_flight[:limit]
         # In-flight work mixes types by construction, and ids differ in width
         # with the prefix, so the column is measured rather than assumed.

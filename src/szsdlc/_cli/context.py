@@ -23,7 +23,8 @@ def run(args: argparse.Namespace) -> int:
     if args.as_json:
         emit_json({
             "counters": built.counters,
-            "in_flight": [{"id": r.id, "status": r.status, "title": r.title}
+            "in_flight": [{"id": r.id, "status": r.status, "title": r.title,
+                           "step": r.step, "phase": r.phase}
                           for r in built.in_flight],
             "current_entity": built.current_entity,
             "current_task": built.current_task,

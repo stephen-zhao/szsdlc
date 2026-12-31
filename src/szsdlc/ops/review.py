@@ -191,6 +191,42 @@ def _steps(entity: Entity) -> list[Step]:
     return steps
 
 
+def _steps_to_claim(entity: Entity) -> list[Step]:
+    """The step a claim is for: the one it is in, or those that may follow."""
+    if (step := _here(entity)) is not None:
+        return [step]
+    workflow = entity.type.workflow
+    here = workflow.step_of(entity.status)
+    if here is None or holding.holder(entity) is not None or holding.wants_holder(entity):
+        return []
+    return [workflow.steps[name] for name in here.to if workflow.steps[name].holder == "reviewers"]
+
+
+def did_the_work(entity: Entity, who: str) -> bool:
+    """Is it `who`'s own work, which somebody else has to review?"""
+    return who == holding._text(entity, holding.AUTHOR)
+
+
+def has_to_finish(entity: Entity, who: str) -> bool:
+    """Has `who` a review of it to start or to finish?"""
+    return _here(entity) is not None and any(r.who == who and r.phase != "finished" for r in reviewers(entity))
+
+
+def is_open_to(entity: Entity, who: str | None) -> bool:
+    """Could `who`, or just anybody, claim a review of it that they are not doing yet?"""
+    if who is not None and did_the_work(entity, who):
+        return False
+    here, them = _here(entity), reviewers(entity)
+    if here is not None:  # the claim drops the quiet ones
+        them = [r for r in them if not _is_quiet(r, entity.config.assignee_stale_after_hours)]
+    for step in _steps_to_claim(entity):
+        # On coming back, the places are first of all for those who had them.
+        taken = [r.who for r in them if r.step in (None, step.name)]
+        if (here is None) if who in taken else len(taken) < step.max_reviewers:
+            return True
+    return False
+
+
 def unmet_verdicts(entity: Entity, step: Step, to_author: bool) -> list[Gate]:
     """What a review still wants before the item goes on, or back to its author."""
     ref = entity.id.text
@@ -402,7 +438,7 @@ def review_claim(params: ReviewClaimParams, project: Project) -> ReviewResult:
 
     def decide(project: Project, entity: Entity) -> list[str]:
         ref = entity.id.text
-        if who == holding._text(entity, holding.AUTHOR):
+        if did_the_work(entity, who):
             raise Refused(f"{ref}: {who} did the work, so somebody else reviews it.",
                           fix=f"szsdlc review claim {ref} --who <another name>")
         step = _to_review(entity, params, who)
@@ -423,19 +459,16 @@ def review_claim(params: ReviewClaimParams, project: Project) -> ReviewResult:
 
 def _to_review(entity: Entity, params: ReviewClaimParams, who: str) -> Step:
     """The step a claim is for: the one it is in, or the one that follows."""
-    ref, workflow = entity.id.text, entity.type.workflow
     if (step := _here(entity)) is not None:
         return step
-    here = workflow.step_of(entity.status)
-    options = [name for name in (here.to if here else ()) if workflow.steps[name].holder == "reviewers"]
-    held = holding.holder(entity)
-    if held is not None or holding.wants_holder(entity) or not options:
+    ref, options, held = entity.id.text, [s.name for s in _steps_to_claim(entity)], holding.holder(entity)
+    if not options:
         raise Refused(f"{ref} is {entity.status}" + (f", assigned to {held}" if held else "")
                       + "; it is not up for review.", fix=f"szsdlc review show {ref}")
     if params.step is None and len(options) > 1 or params.step not in (None, *options):
         raise BadInput(f"{ref} is {entity.status}; which review is it: {', '.join(options)}?",
                        fix=f"szsdlc review claim {ref} --who {shlex.quote(who)} --step {options[0]}")
-    return workflow.steps[params.step or options[0]]
+    return entity.type.workflow.steps[params.step or options[0]]
 
 
 def _enter(project: Project, entity: Entity, step: Step) -> None:
