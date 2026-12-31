@@ -188,3 +188,8 @@ def test_only_an_active_item_goes_stale(do, project, queue, stale):
     entity.save()
     assert ("(stale)" in do("assignee", "show", "WI-0001")) is stale
     take(do, "bob", code=0 if stale else EXIT_REFUSED)
+
+
+def test_a_suggested_move_names_a_way_to_hold_it(do, project):
+    err = do("schedule", "WI-0001", "--horizon", "now", code=EXIT_REFUSED)
+    assert "Fix: szsdlc assignee set WI-0001 --who <name> --step design" in err

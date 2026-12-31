@@ -20,7 +20,7 @@ def check_scheduled(session: Project, entity: Entity, status: str) -> None:
     command, and `validate` would report the same thing as an error.
     """
     from ..roadmap import missing_placement
-    from ..workflow import step_toward
+    from ..workflow import command_for, step_toward
 
     for roadmap in _queries.roadmaps(session).values():
         threshold = roadmap.spec.requires_scheduling.get(entity.type.name)
@@ -33,7 +33,7 @@ def check_scheduled(session: Project, entity: Entity, status: str) -> None:
         raise Refused(
             f"{entity.id.text}: status {entity.status} → {status} blocked, "
             f"{entity.type.name} must be scheduled before it leaves {threshold}.",
-            fix=(f"szsdlc set {entity.id.text} status={hop}" if hop else
+            fix=(command_for(entity, hop) if hop else
                  f"szsdlc schedule {entity.id.text} --horizon {roadmap.spec.horizons[-1]}{named}"),
         )
 

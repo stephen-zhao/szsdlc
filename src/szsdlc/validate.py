@@ -216,6 +216,8 @@ def unheld_items(store: EntityStore) -> list[Finding]:
 
 
 def progress_disagreements(store: EntityStore) -> list[Finding]:
+    from .workflow import command_for, suggested_next
+
     findings = []
     for entity in store:
         progress = entity.progress
@@ -225,16 +227,9 @@ def progress_disagreements(store: EntityStore) -> list[Finding]:
             findings.append(Finding(
                 kind="progress-disagreement", ref=entity.id.text, level="warning",
                 message=f"every task is ticked but status is {entity.status}",
-                fix=f"szsdlc set {entity.id.text} "
-                    f"{_close_hint(entity)}",
+                fix=command_for(entity, suggested_next(entity)),
             ))
     return findings
-
-
-def _close_hint(entity: Entity) -> str:
-    from .workflow import suggested_next
-
-    return f"status={suggested_next(entity)}"
 
 
 # ---------------------------------------------------------------------------
