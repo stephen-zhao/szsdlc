@@ -30,9 +30,9 @@ from collections.abc import Sequence
 from typing import Callable
 
 from .. import __version__
-from ..errors import EXIT_ERROR, InternalError, SzsdlcError
+from ..errors import EXIT_ERROR, EXIT_OUTPUT_CLOSED, InternalError, SzsdlcError
 from ..ops._views import deferred as deferred_redraw
-from . import _sync
+from . import _output, _sync
 from ._output import out
 from ._parser import Parser, compact_help
 from . import (
@@ -207,13 +207,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parsing text, and no internal exception escapes as a traceback.
     """
     _sync.force_utf8_streams()
+    _output.begin()
     try:
-        return run(argv)
+        status = run(argv)
+        # A failed `validate` still says so: only a success is replaced.
+        return EXIT_OUTPUT_CLOSED if _output.was_cut_short() and not status else status
     except SzsdlcError as exc:
         print(exc.render(), file=sys.stderr)
         return exc.exit_code
     except SystemExit as exc:  # --help
-        return int(exc.code or 0)
+        return EXIT_OUTPUT_CLOSED if _output.was_cut_short() else int(exc.code or 0)
     except InternalError as exc:
         # A broken model invariant is a szsdlc bug, never a project finding.
         print(f"internal error: {exc}", file=sys.stderr)
@@ -221,10 +224,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_ERROR
     except KeyboardInterrupt:  # pragma: no cover
         return 130
+    except BrokenPipeError:  # stderr, or a hook, which prints for itself
+        return EXIT_OUTPUT_CLOSED
     except Exception as exc:  # noqa: BLE001 - C7: nothing escapes as a traceback
         print(f"internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
         print("Fix: report this with the command you ran", file=sys.stderr)
         return EXIT_ERROR
+    finally:
+        _output.was_cut_short()  # or Python complains at exit
 
 
 def _mutates(args: argparse.Namespace) -> bool:

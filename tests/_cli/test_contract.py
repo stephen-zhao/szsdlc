@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shlex
+import subprocess
 import sys
 
 import pytest
@@ -28,6 +30,7 @@ from szsdlc.cli import COMMANDS, HIDDEN_COMMANDS, build_parser, main
 from szsdlc.errors import (
     EXIT_BAD_INPUT,
     EXIT_CONFIG,
+    EXIT_INVALID,
     EXIT_REFUSED,
     InternalError,
 )
@@ -467,6 +470,33 @@ def test_output_survives_a_non_utf8_console(tmp_path, monkeypatch):
 
     assert code == 0, stderr.getvalue().decode("utf-8", "replace")
     assert "→" in stdout.getvalue().decode("utf-8")
+
+
+@pytest.mark.parametrize("unbuffered", ["", "1"], ids=["buffered", "unbuffered"])
+@pytest.mark.parametrize("argv,status", [
+    (["list"], 141), (["next"], 141), (["backend"], 141), (["capture", "nobody reads this"], 141),
+    (["set", "--help"], 141),
+    (["show", "WI-0099"], EXIT_BAD_INPUT), (["validate"], EXIT_INVALID),  # a failure keeps its own
+], ids=lambda value: value[0] if isinstance(value, list) else "")
+def test_a_closed_pipe_ends_a_command_quietly(tmp_path, argv, status, unbuffered):
+    """`szsdlc list | head -1`: not a fault, and what follows the report still happens (WI-0127)."""
+    root = build_project(tmp_path).root
+    assert main(["-C", str(root), "render"]) == 0
+    if argv == ["validate"]:
+        (root / "views" / "inbox.md").write_text("out of date\n", encoding="utf-8")
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        ended = subprocess.run([sys.executable, "-m", "szsdlc.cli", "-C", str(root), *argv],
+                               stdout=writer, stderr=subprocess.PIPE, text=True, check=False,
+                               env={**os.environ, "PYTHONUNBUFFERED": unbuffered})
+    finally:
+        os.close(writer)
+    assert ended.returncode == status, ended.stderr
+    assert ("Fix: " in ended.stderr) if status == EXIT_BAD_INPUT else ended.stderr == ""
+    if argv[0] == "capture":
+        assert "nobody reads this" in (root / "ideas" / "index.md").read_text(encoding="utf-8")
+        assert "nobody reads this" in (root / "views" / "inbox.md").read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

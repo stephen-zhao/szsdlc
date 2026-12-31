@@ -8,6 +8,7 @@ from typing import Any
 from ..errors import BadInput
 #: C6 — every listing is bounded; the bounds are the operations' own defaults.
 from ..ops._listing import DEFAULT_LIMIT, NEXT_LIMIT, STANDARDS_LIMIT  # noqa: F401
+from ._output import out
 
 
 class Parser(argparse.ArgumentParser):
@@ -19,6 +20,12 @@ class Parser(argparse.ArgumentParser):
 
     def error(self, message: str) -> Any:  # type: ignore[override]
         raise BadInput(f"{self.prog}: {message}.", fix=f"{self.prog} --help")
+
+    def print_help(self, file: Any = None) -> None:
+        if file is None:
+            out(self.format_help().rstrip("\n"))  # argparse would not say that nobody reads it
+        else:
+            super().print_help(file)
 
     def exit(self, status: int = 0, message: str | None = None) -> Any:  # type: ignore[override]
         if status:
