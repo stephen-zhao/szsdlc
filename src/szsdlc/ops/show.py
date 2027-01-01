@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from . import _journal, _queries
@@ -38,6 +38,8 @@ class ShowResult(Data):
     bundle: str | None = None
     #: Why it was dropped, from `dropped_reason` or else the journal; None if never.
     dropped_reason: str | None = None
+    #: roadmap -> the status or step at which its type must be on that roadmap.
+    requires_scheduling: dict[str, str] = field(default_factory=dict)
 
 
 @operation("show", params=ShowParams, result=ShowResult, kind="query")
@@ -56,6 +58,9 @@ def show(params: ShowParams, project: Project) -> ShowResult:
         bundle=(context_module.bundle(project.config, graph, entity)
                 if params.context else None),
         dropped_reason=_dropped_reason(entity),
+        requires_scheduling={name: spec.requires_scheduling[entity.type.name]
+                             for name, spec in project.config.roadmaps.items()
+                             if entity.type.name in spec.requires_scheduling},
     )
 
 

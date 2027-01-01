@@ -38,7 +38,7 @@ def run(args: argparse.Namespace) -> int:
         emit_json([{"id": r.id, "status": r.status, "title": r.title,
                     "scheduled": r.scheduled, "assignee": r.assignee,
                     "assignee_stale": r.assignee_stale, "step": r.step, "phase": r.phase,
-                    "reviewers": list(r.reviewers)} for r in found.rows])
+                    "reviewers": list(r.reviewers), "startable": r.startable} for r in found.rows])
         return 0
     width, status_width = id_width(found.rows), max((len(r.status or "") for r in found.rows), default=0)
     for row in found.rows:
@@ -46,6 +46,8 @@ def run(args: argparse.Namespace) -> int:
                 if row.assignee else "")
         if row.reviewers:
             held += f"  (reviewers: {', '.join(row.reviewers)})"
+        if row.startable:
+            held += "  (startable)"
         out(f"{row.id:<{width}}  {row.status or '':<{max(10, status_width)}}  {clip(row.title)}{held}")
     note = bound_note(found.total, params.limit)
     if note:

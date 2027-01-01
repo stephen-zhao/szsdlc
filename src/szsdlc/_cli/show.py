@@ -38,6 +38,7 @@ def run(args: argparse.Namespace) -> int:
             "derived": shown.derived,
             "path": shown.path,
             "dropped_reason": shown.dropped_reason,
+            "requires_scheduling": shown.requires_scheduling,
         })
         return 0
     out(shown.text.rstrip("\n"))

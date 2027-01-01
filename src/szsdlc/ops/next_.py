@@ -35,6 +35,9 @@ class NextRow(Data):
     phase: str | None = None
     #: Who has claimed a review of it.
     reviewers: tuple[str, ...] = ()
+    #: Can be taken as it is: free, groomed, scheduled and not blocked. With
+    #: `review`, open to another reviewer.
+    startable: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,9 @@ def next_(params: NextParams, project: Project) -> NextResult:
             return None
         return None if _queries.blocked(project, graph, entity) else False
 
+    def startable(entity: Entity) -> bool:
+        return params.review or (is_free(entity, hours) and _status.is_groomed(every, entity))
+
     candidates = []
     for entity in project.store.with_flag("actionable"):
         if entity.is_terminal:
@@ -107,6 +113,7 @@ def next_(params: NextParams, project: Project) -> NextResult:
                                    c[1].id.prefix, c[1].id.number))
     rows, total = bounded([NextRow(e.id.text, e.status, e.title, e.id.text in order,
                                    holder(e), is_stale(e, hours), *_queries.place(e),
-                                   tuple(r.who for r in review.reviewers(e)))
-                           for _, e in candidates], params.limit)
+                                   tuple(r.who for r in review.reviewers(e)),
+                                   startable=others and startable(e))
+                           for others, e in candidates], params.limit)
     return NextResult(rows, total)

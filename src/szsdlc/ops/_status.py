@@ -23,6 +23,18 @@ def unplaced_on(roadmaps: dict, entity: Entity, status: str) -> list:
             and missing_placement(entity.type.workflow, entity.status, status, threshold)]
 
 
+def is_groomed(roadmaps: dict, entity: Entity) -> bool:
+    """Has it reached every threshold its type has, and is it on those roadmaps?
+
+    Before that it is still a person's to groom and to schedule.
+    """
+    from ..roadmap import ready_to_start
+
+    return all(ready_to_start(entity.type.workflow, entity.status, threshold, entity.id.text in roadmap)
+               for roadmap in roadmaps.values()
+               if (threshold := roadmap.spec.requires_scheduling.get(entity.type.name)) is not None)
+
+
 def check_scheduled(session: Project, entity: Entity, status: str) -> None:
     """Refuse a move out of a step that a roadmap says must be scheduled first.
 

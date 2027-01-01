@@ -204,6 +204,13 @@ it was started already. Dependencies hold back only what is free to take. So doe
 roadmap that wants an item scheduled before it goes on: `--who` and `--unassigned`
 leave the item out until it is, because `assignee set` would refuse it.
 
+A row marked `(startable)` (`startable` in `--json`) can be taken as it is: it is
+free, nothing it depends on is unfinished, and it has reached the status its type
+must be scheduled at (`requires_scheduling`) and is on that roadmap. Where that is a
+step with phases, the step's last phase will do. A free row without the mark is still
+a person's to groom or to schedule. With `--review`, it is a review that is open to
+another reviewer. `show --json` has each type's `requires_scheduling`, per roadmap.
+
 The word is Jira's; the rule is stricter. An assignee is a **lock**, not a
 label: `set` is refused while someone else holds the item and is still heard
 from, so two agents working one roadmap never both start the same thing.
