@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
 from szsdlc.cli import main
@@ -347,6 +349,60 @@ def test_an_author_is_told_to_hand_it_over_not_to_claim_it(do):
         assert "Fix: szsdlc set WI-0001 status=review.queued" in do("set", "WI-0001", f"status={asked}", code=EXIT_REFUSED)
     do("set", "WI-0001", "status=review.queued")
     assert now(do) == ("review.queued", {"mako": "queued"})
+
+
+def follow(do, said: str, **names: str) -> str:
+    """Run what a refusal's `Fix:` says, as the people who are to run it."""
+    fix = next(line for line in said.splitlines() if line.startswith("Fix: szsdlc "))[len("Fix: szsdlc "):]
+    for name, value in names.items():
+        fix = fix.replace(f"<{name}>", value)
+    do(*shlex.split(fix))
+    return fix
+
+
+def test_taking_it_back_from_review_names_the_verdict_that_does(do):
+    def take_back(who="ada"):
+        said = do("assignee", "set", "WI-0001", "--who", who, "--step", "revise", code=EXIT_REFUSED)
+        assert "when a reviewer asks for changes" in said
+        return said
+
+    do("set", "WI-0001", "status=review.queued")
+    assert follow(do, take_back(), reviewer="mako") == "review claim WI-0001 --who mako"  # nobody has yet
+    assert "--at <pr>@<sha>" in take_back().replace("'", "")
+    update(do, "--at", ONE)
+    assert "--who mako" in take_back("mako")
+    assert follow(do, take_back(), reviewer="mako") == f"review verdict WI-0001 request-changes --who mako --at '{ONE}'"
+    assert now(do)[0] == "revise.queued"
+
+
+def test_whoever_did_the_work_is_never_told_to_claim_the_review(do):
+    """Before the review the way on is to hand it over; in it, there is only waiting."""
+    def refusals():
+        return [claim(do, "ada", code=EXIT_REFUSED),
+                do("assignee", "set", "WI-0001", "--who", "ada", "--step", "review", code=EXIT_REFUSED)]
+
+    assert all("Fix: szsdlc set WI-0001 status=review.queued" in said for said in refusals())
+    follow(do, refusals()[0])
+    assert now(do)[0] == "review.queued"
+    for said in [*refusals(), do("assignee", "set", "WI-0001", "--who", "ada", code=EXIT_REFUSED),
+                 verdict(do, "ada", "approve", code=EXIT_REFUSED)]:
+        assert follow(do, said) == "review show WI-0001"
+
+
+def test_others_are_told_to_claim_it_while_there_is_a_place(do):
+    assert follow(do, do("assignee", "set", "WI-0001", "--who", "mako", "--step", "review", code=EXIT_REFUSED)) \
+        == "review claim WI-0001 --who mako"
+    assert follow(do, verdict(do, "rose", "approve", code=EXIT_REFUSED)) == "review claim WI-0001 --who rose"
+    assert follow(do, do("assignee", "set", "WI-0001", "--who", "rose", code=EXIT_REFUSED)) \
+        == "review claim WI-0001 --who rose"  # a heartbeat
+    assert follow(do, verdict(do, "cy", "approve", code=EXIT_REFUSED)) == "review show WI-0001"
+
+
+def test_what_waits_for_the_owner_is_not_taken_from_them(do):
+    claim(do, "mako")
+    verdict(do, "mako", "approve")
+    said = do("assignee", "set", "WI-0001", "--who", "ada", "--step", "revise", code=EXIT_REFUSED)
+    assert "merge.queued, which is for its owner" in said and follow(do, said) == "show WI-0001"
 
 
 # ---------------------------------------------------------------------------
