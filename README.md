@@ -20,15 +20,15 @@ Or as a plain CLI — installed under a namespaced name, run as `szsdlc`:
 pip install zhaostephen-szsdlc
 ```
 
-After an upgrade, a project in an older format can only be read until you run
-`szsdlc migrate`, which shows what would change first. See
-[Upgrading](docs/reference.md#upgrading).
-
 Then, in any project:
 
 ```bash
 szsdlc init
 ```
+
+After an upgrade, a project in an older format can only be read until you run
+`szsdlc migrate`, which shows what would change first. See
+[Upgrading](docs/reference.md#upgrading).
 
 To keep a project's files out of the repository, in another directory or in a
 git remote that is synced automatically, see
