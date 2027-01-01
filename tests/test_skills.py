@@ -198,9 +198,10 @@ def test_no_skill_names_a_command_that_writes_without_saying_so():
 
 def test_the_engineer_reviews_as_the_reviewer_does():
     """One set of reviewing rules: the engineer follows the reviewer's file from a heading it must keep."""
-    engineer = " ".join(frontmatter(SKILLS_DIR / "role-engineer" / "SKILL.md")[1].split())
+    engineer = frontmatter(SKILLS_DIR / "role-engineer" / "SKILL.md")[1]
+    step = next(s for s in re.split(r"\n(?=\d\. |\n)", engineer) if s.startswith("3. **Review"))
     reviewer = frontmatter(SKILLS_DIR / "role-reviewer" / "SKILL.md")[1]
-    assert '`role-reviewer`\'s `SKILL.md`, beside this skill\'s directory, from "A tick" on' in engineer
+    assert '`role-reviewer`\'s `SKILL.md`, beside this skill\'s directory, from "A tick" on' in " ".join(step.split())
     assert "\n## A tick\n" in reviewer
     after = reviewer.split("\n## A tick\n")[1]
     for needed in ("review claim", "review verdict", "Never review an item that you had in execution", "— <name>, Agent"):
