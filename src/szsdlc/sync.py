@@ -56,8 +56,8 @@ def run(session, reason: str, *, only_if_changed: bool = False,
         keep_hand_edited: Leave a generated file whose body no longer matches
             its own hash. Set by the turn-end hook, which nobody asked for and
             which cannot recover text it overwrites.
-        should_render: False to sync without drawing first, for the one
-            caller that is configured not to draw (`render_on_turn_end` off).
+        should_render: False to sync without drawing first: for a caller that
+            draws by itself, or is configured not to (`render_on_turn_end` off).
             The sync still happens: what someone chooses not to redraw is
             not work they chose not to keep.
         on_render_error: Called with the exception when the render failed.

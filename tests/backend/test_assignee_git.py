@@ -101,7 +101,7 @@ def test_the_retry_after_a_failed_send_repeats_what_was_asked(machines, workdir,
     machines("one")
     give_build_phases(workdir)
     monkeypatch.setattr(assignee_ops, "_send", lambda project, reason, path=None: SimpleNamespace(
-        exchanged=lambda path: reason.startswith("before"), problem="no network", fix=None))
+        exchanged=lambda path: False, problem="no network", fix=None))
     assert run("assignee", "set", "WI-0001", "--who", "one", "--step", "build", "--queue") == EXIT_REFUSED
     assert "szsdlc assignee set WI-0001 --who one --step build --queue" in capsys.readouterr().err
 
@@ -200,22 +200,20 @@ def test_a_change_that_is_not_to_the_item_itself_stops_nobody(let_go, unaware, w
     assert held(capsys) == "status: build.finished"
 
 
-def test_dropping_what_others_may_have_taken_by_now(let_go, capsys):
-    """One machine still has it in a plain status, and the other has started it."""
-    let_go("one")
-    run("new", "work_item", "--title", "Second")
-    for status in ("groomed", "ready"):
-        run("set", "WI-0002", f"status={status}")
+@pytest.mark.parametrize("end", [("drop", "WI-0001", "--reason", "not needed"), ("set", "WI-0001", "status=dropped")])
+def test_ending_what_others_have_taken_by_now(machines, capsys, end):
+    """Also where no step has phases: taking it changes no status there, so git would merge the two."""
+    machines("two")
     assert run("sync") == 0
-    let_go("two")
-    assert run("sync") == 0
-    let_go("one")
-    assert run("assignee", "set", "WI-0002", "--who", "carol") == 0
-    let_go("two")
+    machines("one")
+    assert run("assignee", "set", "WI-0001", "--who", "carol") == 0
+    machines("two")
     capsys.readouterr()
-    assert run("drop", "WI-0002", "--reason", "not needed") == 0
+    assert run(*end) == 0
     assert "unassigned (was carol)" in capsys.readouterr().out
+    machines("one")
     assert run("sync") == 0
+    assert held(capsys) == "status: dropped"
 
 
 def test_between_plain_statuses_nothing_is_sent_early(let_go, bare, monkeypatch, capsys):

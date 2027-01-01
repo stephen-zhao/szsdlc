@@ -324,17 +324,15 @@ def lacks_holder(entity: Entity, status: str) -> bool:
 def changes_hands(entity: Entity, status: str) -> bool:
     """Would a move to `status` decide who may hold it?
 
-    That is any move into, out of or within a step with phases, and ending an
-    item that somebody holds or, where there are such steps, may have taken by
-    now. Between plain statuses the holder stays.
+    That is any move into, out of or within a step with phases, and any that
+    ends it: then nobody does, also not who has taken it on another machine
+    by now. Between open plain statuses the holder stays.
     """
     workflow = entity.type.workflow
     if HOLDER not in entity.type.fields or status not in workflow.states:
         return False
     steps = (workflow.step_of(entity.status), workflow.step_of(status))
-    return (any(step is not None and step.phases for step in steps)
-            or workflow.is_terminal(status) and (
-                holder(entity) is not None or any(step.phases for step in workflow.steps.values())))
+    return workflow.is_terminal(status) or any(step is not None and step.phases for step in steps)
 
 
 def follow_status(entity: Entity, before: str | None) -> list[str]:
@@ -502,10 +500,13 @@ def _take_in(project: Project, ref: str) -> Project:
 
     Sends what is unsent here too, which is how a git sync integrates. A
     failure refuses before anything is written, so a take never rests on a
-    stale view of who holds what.
+    stale view of who holds what. Nothing is drawn: the command may yet be
+    refused, and what it does change is drawn when that is sent.
     """
+    from .. import sync as sync_module
+
     path = project.entity(ref).path
-    report = _send(project, f"before changing who has {ref}")
+    report = sync_module.run(project, f"before changing who has {ref}", should_render=False)
     if report is not None and not report.exchanged(path):
         raise Refused(f"{ref}: cannot see what others have sent: {report.problem}",
                       fix=report.fix or "szsdlc sync")
