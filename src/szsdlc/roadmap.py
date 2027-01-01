@@ -375,7 +375,7 @@ class Scheduler:
         if threshold is None:
             return
 
-        from .workflow import command_for, step_toward, suggested_next
+        from .workflow import command_for, step_toward, way_on
 
         # A step is scheduled from its last phase, so that it can be left.
         step = entity_type.workflow.phased(threshold)
@@ -387,7 +387,7 @@ class Scheduler:
             raise Refused(
                 f"{entity.id.text}: status {entity.status!r} is not in the "
                 f"{entity_type.name} workflow.",
-                fix=f"szsdlc set {entity.id.text} status={suggested_next(entity)}",
+                fix=way_on(entity),
                 see=f"statuses: {states}",
             )
         if not reached:

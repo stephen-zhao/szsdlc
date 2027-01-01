@@ -67,4 +67,6 @@ def test_refining_a_dropped_idea_is_refused(run):
     code, _, err = run("refine", "IDEA-0001", "--into", "work_item")
     assert code == EXIT_BAD_INPUT
     assert "dropped idea is not refined further" in err
-    assert "Fix: szsdlc set IDEA-0001 status=inbox" in err
+    assert "Fix: szsdlc set IDEA-0001 status=inbox --force --reason" in err
+    assert run("set", "IDEA-0001", "status=inbox", "--force", "--reason", "needed after all")[0] == 0
+    assert run("refine", "IDEA-0001", "--into", "work_item")[0] == 0

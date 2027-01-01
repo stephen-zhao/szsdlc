@@ -236,6 +236,22 @@ def command_for(entity: Entity, status: str) -> str:
             + (" --queue" if state.phase == "queued" else ""))
 
 
+def way_on(entity: Entity, wanted: str | None = None) -> str:
+    """What to run to get on from here, for a refusal that has to name a move.
+
+    From a status the workflow does not know, as an item's is once its status
+    was renamed or given phases, no move is legal: only a forced one works. It
+    goes where the caller `wanted`, else into the step that kept the name.
+    """
+    workflow = entity.type.workflow
+    if entity.status in workflow.states:
+        return command_for(entity, suggested_next(entity))
+    if wanted not in workflow.states:
+        step = workflow.phased(wanted or "") or workflow.phased(entity.status or "")
+        wanted = step.entries[0] if step else workflow.initial
+    return f'szsdlc set {entity.id.text} status={wanted} --force --reason "why this move"'
+
+
 def check(entity: Entity, status: str, force: bool = False) -> bool:
     """Refuse the move to `status`, or return whether `force` was needed.
 
@@ -254,7 +270,7 @@ def check(entity: Entity, status: str, force: bool = False) -> bool:
         legal = [s for s in (here.to if here else ()) if s in step.statuses]
         raise Refused(
             f"{ref}: {status} is a step of {entity.type.name}, not a status.",
-            fix=command_for(entity, _handed_over(entity, legal) if legal else suggested_next(entity)),
+            fix=command_for(entity, _handed_over(entity, legal)) if legal else way_on(entity, status),
             see=f"its statuses: {', '.join(step.statuses)}",
         )
 
@@ -263,7 +279,7 @@ def check(entity: Entity, status: str, force: bool = False) -> bool:
         onward = f"from {here.name}: {', '.join(here.to)}; " if here and here.to else ""
         raise Refused(
             f"{ref}: {status!r} is not a status of {entity.type.name}.",
-            fix=command_for(entity, suggested_next(entity)),
+            fix=way_on(entity),
             see=f"{onward}statuses: {', '.join(workflow.states)}",
         )
 
@@ -283,7 +299,7 @@ def check(entity: Entity, status: str, force: bool = False) -> bool:
             raise Refused(
                 f"{ref}: current status {entity.status!r} is not in the "
                 f"{entity.type.name} workflow, so no transition from it is defined.",
-                fix=f"szsdlc set {ref} status={workflow.initial}",
+                fix=way_on(entity, status),
                 see=f"statuses: {', '.join(workflow.states)}",
             )
     elif not workflow.can_move(entity.status or "", status):

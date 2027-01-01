@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import re
+import shlex
 import textwrap
 
 import pytest
@@ -101,6 +103,43 @@ def test_recovering_from_an_undeclared_status(run, item):
                           "--reason", "renamed status")
     assert code == 0
     assert output == "WI-0001: status triaged → ready (forced: renamed status)"
+
+
+PHASED = {"entity_types": {"work_item": {"workflow": {"initial": "groom", "states": {
+    "_replace": True, "groom": {"phases": ["active", "finished"], "to": ["design", "dropped"]},
+    "design": {"phases": ["queued", "active", "finished"], "to": ["done", "dropped"]},
+    "done": {"terminal": True}, "dropped": {"terminal": True, "abandoned": True}}}}},
+    "roadmaps": {"roadmap": {"requires_scheduling": {"work_item": "groom"}}}}
+
+
+@pytest.mark.parametrize("config,status,argv,lands", [
+    # Where the caller wanted to go, else the step that kept the name, else the start.
+    (None, "triaged", ["set", "WI-0001", "status=ready"], "ready"),
+    (None, "triaged", ["set", "WI-0001", "status=?"], "idea"),
+    (None, "triaged", ["set", "WI-0001", "ready"], "idea"),
+    (None, "triaged", ["schedule", "WI-0001", "--horizon", "now"], "idea"),
+    (None, "triaged", ["validate"], "idea"),
+    (PHASED, "design", ["set", "WI-0001", "status=groom.finished"], "groom.finished"),
+    (PHASED, "design", ["set", "WI-0001", "status=groom"], "groom.active"),
+    (PHASED, "design", ["set", "WI-0001", "status=?"], "design.active"),
+    (PHASED, "design", ["validate"], "design.active"),
+    (PHASED, "triaged", ["validate"], "groom.active"),
+])
+def test_the_fix_for_an_unknown_status_works(make_project, write_entity, capsys, config, status, argv, lands):
+    project = make_project(config)
+    write_entity("work_item", 1, f"title: Widget\nstatus: {status}\nopened: 2026-08-01\n")
+
+    def do(*words):
+        code = main(["-C", str(project.root), *words])
+        captured = capsys.readouterr()
+        return code, captured.out + captured.err
+
+    _, said = do(*argv)
+    fix = re.search(r'szsdlc (set WI-0001 status=\S+ --force --reason ".*")', said)
+    assert fix, said
+    code, said = do(*shlex.split(fix[1]))
+    assert code == 0, said
+    assert entity(project, "WI-0001").status == lands
 
 
 def test_reason_can_arrive_on_stdin(run, item, monkeypatch):

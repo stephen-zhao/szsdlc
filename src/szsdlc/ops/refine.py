@@ -59,7 +59,7 @@ def refine(params: RefineParams, project: Project) -> RefineResult:
         # deliberate act, not a side effect of refining.
         raise BadInput(
             f"{idea.id.text} is {idea.status}; a dropped idea is not refined further.",
-            fix=f"szsdlc set {idea.id.text} status={workflow.initial}",
+            fix=f'szsdlc set {idea.id.text} status={workflow.initial} --force --reason "why it is taken up again"',
         )
 
     relation = _refined_from_relation(project, idea, target)
