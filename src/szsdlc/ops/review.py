@@ -237,8 +237,8 @@ def way_in(entity: Entity, who: str, step: str | None = None) -> str:
     if claimable and step in (None, *claimable):
         which = f" --step {step or claimable[0]}" if len(_steps_to_claim(entity)) > 1 else ""
         return f"szsdlc review claim {ref} --who {shlex.quote(who)}{which}"
-    if here is None and holding.did_the_work(entity, who):
-        # They hand it over, and somebody else claims it from there.
+    if here is None and holding.did_the_work(entity, who) and holding.holder(entity) in (None, who):
+        # They hand it over, unless somebody else is at work on it, and another claims it from there.
         workflow = entity.type.workflow
         left = workflow.step_of(entity.status)
         for name in [step] if step else left.to if left else ():

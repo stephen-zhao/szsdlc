@@ -390,6 +390,16 @@ def test_whoever_did_the_work_is_never_told_to_claim_the_review(do):
         assert follow(do, said) == "review show WI-0001"
 
 
+def test_nobody_is_told_to_hand_over_what_somebody_else_is_working_on(do):
+    """Ada built it, and bob does what the review asked for."""
+    claim(do, "mako")
+    verdict(do, "mako", "request-changes")
+    do("assignee", "clear", "WI-0001", "--who", "ada")
+    do("assignee", "set", "WI-0001", "--who", "bob")
+    assert follow(do, claim(do, "ada", code=EXIT_REFUSED)) == "review show WI-0001"
+    assert now(do)[0] == "revise.active"
+
+
 def test_others_are_told_to_claim_it_while_there_is_a_place(do):
     assert follow(do, do("assignee", "set", "WI-0001", "--who", "mako", "--step", "review", code=EXIT_REFUSED)) \
         == "review claim WI-0001 --who mako"
