@@ -122,6 +122,7 @@ render                  regenerate every view and record; silent, never validate
 validate                every consistency rule; silent when clean
 sync                    render, then sync the project sdlc store
 refresh [--force]       take the sdlc backend's latest; sends nothing
+migrate [--apply]       bring the project to this szsdlc's format; previews
 backend                 the sdlc backend in effect, and why
 ```
 
@@ -521,6 +522,47 @@ whose blocker is called something else says so, as
 error; leaving the key out where no `depends_on` exists just means nothing
 blocks.
 
+## Upgrading
+
+`version` in `.szsdlc/config.yml` is the format the project's files are in.
+`init` and `migrate` write it, and nobody else should. A project that does not
+say is in format 1. szsdlc writes one format only, the newest it knows, so most
+releases need nothing, and one that changes the format needs a migration:
+
+```bash
+szsdlc migrate            # what would change, file by file; writes nothing
+szsdlc migrate --apply    # change it
+```
+
+Let everyone send their work first. An edit that another clone has not sent yet
+can conflict with the migration, and then has to be merged by hand.
+
+| The project is | Reading | Changing it |
+|---|---|---|
+| **behind:** in an older format | works | refused, with `szsdlc migrate` as the fix. `validate`, `context` and the session start say so too. `sync` and `refresh` still work, and draw no views |
+| **ahead:** in a newer format | refused, naming the szsdlc it needs | refused |
+
+So once one person has migrated, everyone needs that szsdlc: the command, and the
+one the plugin's hooks run.
+
+**`--apply` is one change.** It first syncs, so that it migrates what others did
+and your unsent edits stay a change of their own. Then every step runs on a copy
+of the project's files, without the code they may lie beside. What differs is
+written back and synced. Items that changed get a journal line. Nothing is written
+while a step has an open question, or when `validate` would find an error that is
+not there now.
+
+**Interrupted,** it is finished by running `szsdlc migrate --apply` again. Until
+then every command refuses, and no hook syncs, because the files are of two
+formats.
+
+**Going back:** `szsdlc migrate --to <format>` previews it, and `--apply` does it.
+This szsdlc then refuses to write to the project; the older one you go back for
+can.
+
+Comments in the config survive. A config written as one `{ … }` has to be put on
+lines of its own first.
+
 ## Hooks
 
 The plugin wires five:
@@ -528,7 +570,7 @@ The plugin wires five:
 ```
 SessionStart      sync ──► szsdlc context, prepended to the session
 UserPromptSubmit  sync                      (silent unless it failed)
-PreToolUse        refuse an edit to a generated file
+PreToolUse        refuse an edit to a generated file, in a project too new to read as well
                   inject the standards governing the path being edited
 PostToolUse       render                    (never a backend: Stop is that)
 Stop              sync ──┬─ nothing arrived ───────────────────► validate
@@ -578,7 +620,8 @@ records/** text eol=lf
 ```
 
 Every hook is a silent no-op in a project without `.szsdlc/config.yml`, so the
-plugin is harmless installed globally.
+plugin is harmless installed globally. One in a newer format, or half migrated, is
+not silent: the hooks say what it needs.
 
 ### Settings
 
@@ -832,6 +875,7 @@ A backend is reached at turn boundaries, not per change:
 session start, each prompt, turn end     sync
 szsdlc sync                              sync, on demand
 szsdlc refresh                           take the latest; never sends
+szsdlc migrate --apply                   sync, then send the migration as one change
 szsdlc render                            render only — local by definition
 szsdlc backend                           nothing; it only reports
 szsdlc backend list                      nothing; it only reads the record
@@ -1006,8 +1050,11 @@ a command, or is a form with a `<placeholder>` to fill in.
 | `unknown_reference` | `UnknownReference` (a `BadInput`); its fix names the nearest id | 2 |
 | `refused` | `Refused`: a gate or workflow rule declined | 3 |
 | `validation_failed` | `ValidationFailed` | 4 |
+| `needs_migrating` | `NeedsMigrating` (a `Refused`): the project is in an older format | 3 |
 | `stale_precondition` | `StalePrecondition` (a `Refused`) | 3; the CLI sends one only from `body set`'s editor |
 | `config_error` | `ConfigError` | 5 |
+| `newer_project` | `NewerProject` (a `ConfigError`): the project is in a format only a newer szsdlc knows | 5 |
+| `migration_unfinished` | `MigrationUnfinished` (a `ConfigError`) | 5 |
 | `internal` | `InternalError`, or anything unexpected | 1 |
 
 Fixes are written as CLI command text, which REQ-0012 holds byte for byte. The
@@ -1116,6 +1163,8 @@ Fixtures the CLI's tests share are in `tests/_cli/conftest.py`.
 | `src/szsdlc/model.py` | Entity parsing for every layout, frontmatter round-trip, progress parsing |
 | `src/szsdlc/sections.py` | The `section` layout's storage: split one shared file into entries, and write one back without disturbing its neighbours |
 | `src/szsdlc/graph.py` | Relation graph, inverse derivation, derived attributes, cycle detection |
+| `src/szsdlc/migrate.py` | The project's format, the steps between formats, and running them on a copy |
+| `src/szsdlc/config_text.py` | Changing one key of a hand-written config, comments kept |
 | `src/szsdlc/roadmap.py` | Roadmap records, horizons, placement operations |
 | `src/szsdlc/workflow.py` | Status transitions and gate evaluation |
 | `src/szsdlc/render.py` | Jinja2 view + record rendering, plus the `compare()` used by both `render` and validate's staleness rule |

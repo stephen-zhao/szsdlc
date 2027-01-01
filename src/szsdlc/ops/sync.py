@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass
 
+from .. import migrate
 from ..errors import Refused
 from ._project import Project
 from ._registry import operation
@@ -59,12 +60,15 @@ def sync(params: SyncParams, where: str | None) -> SyncResult:
     from .. import backend as backend_module
 
     backend_module.project_sdlc_root(where)  # create the store dir if needed
-    rendered = render(RenderParams(), Project(where))
+    project = Project(where)
+    # One that has to be migrated is sent as it is: an edit made by hand has to
+    # get out, because `migrate` will not run over it (WI-0152).
+    changed = () if migrate.needed(project.config) else render(RenderParams(), project).changed
     try:
         report = _send(where)
     except OSError as exc:
         raise Refused(f"sync: {exc}; changes are kept locally.", fix="szsdlc sync") from exc
     if report is not None and not report.ok:
         raise Refused(report.problem, fix=report.fix)
-    return SyncResult(rendered.changed, bool(report and report.incoming),
+    return SyncResult(changed, bool(report and report.incoming),
                       bool(report and report.outgoing))

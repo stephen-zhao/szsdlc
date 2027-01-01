@@ -1,0 +1,435 @@
+"""A project's format: ahead, behind, and moved as a whole from one to another (WI-0152)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import shutil
+
+import pytest
+
+from szsdlc import atomic, hooks, migrate, ops
+from szsdlc import config as config_module
+from szsdlc.errors import BadInput, ConfigError, MigrationUnfinished, NeedsMigrating, NewerProject, Refused
+
+from migrations import CONFIG, THREE, TWO
+
+
+def files(root) -> dict[str, bytes]:
+    return {path.relative_to(root).as_posix(): path.read_bytes()
+            for path in sorted(root.rglob("*")) if path.is_file() and ".git/" not in path.as_posix()}
+
+
+@pytest.fixture
+def old(make_project, tmp_path):
+    """A project in format 1 with two items, one of them scheduled, beside some code."""
+    root = tmp_path / "repo"
+    make_project(raw=CONFIG, root=root)
+    (root / "src").mkdir()
+    (root / "src" / "main.py").write_text("print('hi')\n")
+    for title in ("One", "Two"):
+        ops.call("new", {"type": "work_item", "title": title}, str(root))
+    ops.call("log", {"ref": "WI-0001", "message": "begun"}, str(root))
+    ops.call("schedule", {"ref": "WI-0001", "horizon": "later"}, str(root))
+    ops.call("render", {}, str(root))
+    return root
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    """Make szsdlc one that knows these steps."""
+    def know(*found):
+        monkeypatch.setattr(migrate, "STEPS", found)
+    return know
+
+
+def asked(step, *, down=False):
+    """`step`, with a question it cannot do without."""
+    def ask(root):
+        return [migrate.Question("where", "Where does it go?")]
+    return dataclasses.replace(step, **{"down" if down else "up": ask})
+
+
+# -- the number ------------------------------------------------------------
+
+
+def test_a_project_that_does_not_say_is_in_format_1_whatever_is_current(old, steps):
+    steps(TWO, THREE)
+    assert config_module.load(old).version == 1
+    assert config_module.default_config(old).version == 3
+
+
+def test_replacing_the_whole_config_still_leaves_a_number(old):
+    data = config_module.load_defaults()
+    (old / ".szsdlc" / "config.yml").write_text(json.dumps({"_replace": True, **data}))
+    assert config_module.load(old).version == 1
+
+
+def test_init_writes_the_current_number(tmp_path, steps):
+    ops.call("init", {}, str(tmp_path / "a"))
+    assert "\nversion: 1\n" in (tmp_path / "a/.szsdlc/config.yml").read_text()
+    steps(TWO)
+    ops.call("init", {}, str(tmp_path / "b"))
+    assert "\nversion: 2  # needs szsdlc 0.5.0 or newer" in (tmp_path / "b/.szsdlc/config.yml").read_text()
+
+
+@pytest.mark.parametrize("number", ["0", "-1", "two", "1.5", "true", "null"])
+def test_a_number_that_is_none_is_a_config_error(old, number):
+    (old / ".szsdlc" / "config.yml").write_text(f"version: {number}\n")
+    with pytest.raises(ConfigError, match="version"):
+        config_module.load(old)
+
+
+# -- ahead -----------------------------------------------------------------
+
+
+@pytest.fixture
+def ahead(old, steps):
+    """Migrated by a newer szsdlc, and met by one that knows nothing of it."""
+    steps(TWO)
+    ops.call("migrate", {"apply": True}, str(old))
+    steps()
+    return old
+
+
+def test_a_newer_project_is_refused_with_the_szsdlc_it_needs(ahead):
+    for name, params in (("context", {}), ("validate", {}), ("capture", {"text": "x"}), ("sync", {}),
+                         ("migrate", {}), ("migrate", {"apply": True})):
+        before = files(ahead)
+        with pytest.raises(NewerProject, match="format 2, which needs szsdlc 0.5.0 or newer") as refused:
+            ops.call(name, params, str(ahead))
+        assert refused.value.fix == "uv tool upgrade zhaostephen-szsdlc" and files(ahead) == before
+
+
+def test_it_is_refused_before_its_unknown_keys_are(ahead):
+    with (ahead / ".szsdlc" / "config.yml").open("a") as config:
+        config.write("something_new: 1\n")
+    with pytest.raises(NewerProject):
+        config_module.load(ahead)
+
+
+def test_without_the_note_a_newer_szsdlc_is_asked_for(old):
+    (old / ".szsdlc" / "config.yml").write_text("version: 7\n")
+    with pytest.raises(NewerProject, match="needs a newer szsdlc"):
+        config_module.load(old)
+
+
+# -- behind ----------------------------------------------------------------
+
+#: The changes that a project behind still allows: they write none of its files, or are the way out.
+ALLOWED = {"init", "sync", "refresh", "backend_prune", "migrate"}
+
+
+def test_every_other_change_is_refused_and_writes_nothing(old, steps):
+    """Walks the registry, so that a new operation cannot be missed."""
+    steps(TWO)
+    before = files(old)
+    given = {"ref": "WI-0001", "text": "x", "type": "work_item", "title": "T", "message": "m", "reason": "r",
+             "tags": ["a"], "relation": "parent", "target": "WI-0002", "into": "work_item", "who": "a",
+             "horizon": "now", "layout": "file", "assignments": ["title=T"], "verdict": "approve", "body": "b",
+             "to": "spike", "to_type": "spike"}
+    checked = set()
+    for name, op in ops.OPERATIONS.items():
+        if op.kind != "mutation" or name in ALLOWED:
+            continue
+        params = {key: given[key] if key in given else "x"
+                  for key, spec in op.schema().items() if spec["required"]}
+        with pytest.raises(NeedsMigrating) as refused:
+            ops.call(name, params, str(old))
+        assert refused.value.fix == "szsdlc migrate"
+        checked.add(name)
+    assert {"capture", "set", "render", "schedule", "assignee_set", "review_claim"} <= checked
+    assert files(old) == before
+
+
+def test_reading_works_and_shows_what_the_files_say(old, steps):
+    steps(TWO, THREE)
+    assert [row.id for row in ops.call("list", {"type": "work_item"}, str(old)).rows] == ["WI-0001", "WI-0002"]
+    assert ops.call("show", {"ref": "WI-0001"}, str(old)).title == "One"
+
+
+def test_read_says_an_old_config_as_the_current_format_does(old, steps):
+    """`read` also pins a default that the format changed."""
+    def read(own):
+        return {**own, "assignee_stale_after_hours": own.get("assignee_stale_after_hours", 99)}
+    steps(dataclasses.replace(TWO, read=read), THREE)
+    assert config_module.load(old).assignee_stale_after_hours == 99
+
+
+def test_validate_and_context_say_so_and_ask_for_no_redraw(old, steps):
+    steps(TWO)
+    board = old / "views" / "board.md"
+    board.write_text(board.read_text() + "stale\n")
+    found = [row for row in ops.call("validate", {}, str(old)).rows if row.level == "error"]
+    assert [(row.kind, row.fix) for row in found] == [("needs-migrating", "szsdlc migrate")]
+    assert "format 1" in ops.call("context", {}, str(old)).text.splitlines()[0]
+
+
+def test_a_project_up_to_date_says_nothing_of_it(old):
+    assert "format" not in ops.call("context", {}, str(old)).text
+    assert ops.call("validate", {}, str(old)).errors == 0
+    result = ops.call("migrate", {"apply": True}, str(old))
+    assert (result.start, result.to, result.steps, result.applied) == (1, 1, (), False)
+
+
+def test_sync_sends_it_as_it_is(old, steps):
+    steps(TWO)
+    before = files(old)
+    assert ops.call("sync", {}, str(old)).changed == () and files(old) == before
+
+
+# -- the plan, and applying it ---------------------------------------------
+
+
+def test_the_preview_names_every_file_and_writes_nothing(old, steps):
+    steps(TWO, THREE)
+    before = files(old)
+    plan = ops.call("migrate", {}, str(old))
+    assert files(old) == before and not plan.applied and (plan.start, plan.to) == (1, 3)
+    first, second = plan.steps
+    assert (first.to, [(c.kind, c.path) for c in first.changes]) == (
+        2, [("changed", ".szsdlc/config.yml"), ("changed", "roadmaps/roadmap.yml")])
+    assert second.to == 3
+    moved = {(c.source, c.path) for c in second.changes if c.kind == "moved"}
+    assert moved and all(was.replace("work-items/", "items/") == now for was, now in moved)
+    assert any(c.path.endswith("journal.md") for c in plan.after)
+
+
+def test_applying_does_what_the_preview_said(old, steps):
+    steps(TWO, THREE)
+    before = files(old)
+    plan = ops.call("migrate", {}, str(old))
+    assert ops.call("migrate", {"apply": True}, str(old)).applied
+    after = files(old)
+    said = [c for step in plan.steps for c in step.changes] + list(plan.after)
+    told = {path for c in said for path in (c.path, c.source) if path}
+    assert {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)} == told
+    assert after["src/main.py"] == before["src/main.py"]
+    assert not any(path.startswith("work-items/") for path in after)
+    assert ops.call("validate", {}, str(old)).errors == 0
+    journals = [data for path, data in after.items() if path.endswith("journal.md")]
+    assert journals and all(data.endswith(b" Migrated from format 1 to 3.\n") for data in journals)
+    config = (old / ".szsdlc" / "config.yml").read_text()
+    for comment in ("# Our project.", "# the short name", "# Soonest first.", "# Nothing has to be scheduled.",
+                    "# where they are"):
+        assert comment in config
+
+
+def test_a_second_run_changes_nothing(old, steps):
+    steps(TWO, THREE)
+    ops.call("migrate", {"apply": True}, str(old))
+    before = files(old)
+    assert not ops.call("migrate", {"apply": True}, str(old)).applied and files(old) == before
+
+
+def test_up_and_back_down_gives_the_same_project(old, steps):
+    steps(TWO, THREE)
+    before = files(old)
+    ops.call("migrate", {"apply": True}, str(old))
+    down = ops.call("migrate", {"apply": True, "to": 1}, str(old))
+    assert [step.to for step in down.steps] == [2, 1]
+    after = files(old)
+    differ = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+    assert {p for p in differ if not p.endswith("journal.md")} == {".szsdlc/config.yml"}
+    steps()  # the older szsdlc it went back for can use it
+    ops.call("capture", {"text": "works"}, str(old))
+
+
+def test_to_a_format_in_between(old, steps):
+    steps(TWO, THREE)
+    ops.call("migrate", {"apply": True, "to": 2}, str(old))
+    assert config_module.load(old).version == 2
+    with pytest.raises(NeedsMigrating):
+        ops.call("capture", {"text": "x"}, str(old))
+
+
+@pytest.mark.parametrize("to", [0, 4, -1])
+def test_to_a_format_nobody_knows_is_refused(old, steps, to):
+    steps(TWO, THREE)
+    with pytest.raises(BadInput, match="formats 1 to 3"):
+        ops.call("migrate", {"to": to}, str(old))
+
+
+def test_an_open_question_stops_the_plan_there_and_is_not_applied(old, steps):
+    steps(TWO, asked(THREE))
+    before = files(old)
+    plan = ops.call("migrate", {}, str(old))
+    assert [step.to for step in plan.steps] == [2] and [q.id for q in plan.questions] == ["where"]
+    with pytest.raises(Refused, match="Where does it go"):
+        ops.call("migrate", {"apply": True}, str(old))
+    assert files(old) == before
+
+
+def test_a_result_with_a_new_error_is_not_applied(old, steps):
+    def breaks(root):
+        roadmap = root / "roadmaps" / "roadmap.yml"
+        roadmap.write_text(roadmap.read_text().replace("WI-0001", "WI-0099"))
+    steps(dataclasses.replace(TWO, up=breaks))
+    before = files(old)
+    assert ops.call("migrate", {}, str(old)).errors
+    with pytest.raises(Refused, match="nothing was written"):
+        ops.call("migrate", {"apply": True}, str(old))
+    assert files(old) == before
+
+
+def test_a_result_that_does_not_load_is_refused(old, steps):
+    steps(dataclasses.replace(TWO, up=lambda root: (root / ".szsdlc/config.yml").write_text("nonsense: 1\n") and None))
+    with pytest.raises(Refused, match="cannot be read.*nonsense"):
+        ops.call("migrate", {}, str(old))
+
+
+def test_the_code_beside_the_project_is_not_copied(old, steps):
+    seen = []
+    steps(dataclasses.replace(TWO, up=lambda root: seen.append(files(root)) or TWO.up(root)))
+    ops.call("migrate", {}, str(old))
+    assert "roadmaps/roadmap.yml" in seen[0] and not any(path.startswith("src/") for path in seen[0])
+
+
+def test_a_type_kept_at_the_root_is_migrated_without_the_code(make_project, tmp_path, steps):
+    root = tmp_path / "flat"
+    make_project(raw=CONFIG.replace("dir: work-items", "dir: ."), root=root)
+    (root / "main.py").write_text("x\n")
+    ops.call("new", {"type": "work_item", "title": "One"}, str(root))
+    seen = []
+    steps(dataclasses.replace(TWO, up=lambda copy: seen.extend(files(copy)) or TWO.up(copy)))
+    ops.call("migrate", {"apply": True}, str(root))
+    assert any(path.startswith("WI-0001") for path in seen) and "main.py" not in seen
+    assert ops.call("validate", {}, str(root)).errors == 0 and (root / "main.py").is_file()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege on Windows")
+def test_a_link_out_of_the_project_is_neither_followed_nor_changed(old, steps, tmp_path):
+    outside = tmp_path / "outside.md"
+    outside.write_text("theirs\n")
+    (old / "standards").mkdir(exist_ok=True)
+    (old / "standards" / "theirs.md").symlink_to(outside)
+    (old / "standards" / "loop").symlink_to(old / "standards")
+
+    def up(root):
+        assert not (root / "standards" / "theirs.md").exists()
+        return TWO.up(root)
+    steps(dataclasses.replace(TWO, up=up))
+    ops.call("migrate", {"apply": True}, str(old))
+    assert outside.read_text() == "theirs\n" and (old / "standards" / "theirs.md").is_symlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege on Windows")
+def test_a_project_reached_through_a_link_is_migrated(old, steps, tmp_path):
+    steps(TWO, THREE)
+    (tmp_path / "link").symlink_to(old)
+    ops.call("migrate", {"apply": True}, str(tmp_path / "link"))
+    assert config_module.load(old).version == 3
+
+
+def test_an_edit_made_while_it_was_planned_is_not_overwritten(old, steps):
+    roadmap = old / "roadmaps" / "roadmap.yml"
+
+    def up(root):
+        roadmap.write_text(roadmap.read_text() + "# mine\n")
+        return TWO.up(root)
+    steps(dataclasses.replace(TWO, up=up))
+    with pytest.raises(Refused, match="roadmap.yml changed while"):
+        ops.call("migrate", {"apply": True}, str(old))
+    assert roadmap.read_text().endswith("# mine\n") and config_module.load(old).version == 1
+
+
+# -- cut short -------------------------------------------------------------
+
+
+class Killed(BaseException):
+    pass
+
+
+@pytest.fixture
+def stop_after(monkeypatch, old):
+    """Kill the migration once it has written this many of the project's files."""
+    def arm(count):
+        left, write = [count], atomic.write
+
+        def counted(path, data, *, root, mode=None):
+            if root is not None and root == old.resolve():
+                if not left[0]:
+                    raise Killed
+                left[0] -= 1
+            write(path, data, root=root, mode=mode)
+        monkeypatch.setattr(atomic, "write", counted)
+        return lambda: monkeypatch.setattr(atomic, "write", write)
+    return arm
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3])
+def test_cut_short_it_is_finished_by_running_it_again(old, steps, stop_after, count, tmp_path):
+    steps(TWO, THREE)
+    whole = tmp_path / "whole"
+    shutil.copytree(old, whole)
+    ops.call("migrate", {"apply": True}, str(whole))
+
+    restore = stop_after(count)
+    with pytest.raises(Killed):
+        ops.call("migrate", {"apply": True}, str(old))
+    restore()
+    for name, params in (("context", {}), ("capture", {"text": "x"}), ("sync", {}), ("migrate", {})):
+        with pytest.raises(MigrationUnfinished) as refused:
+            ops.call(name, params, str(old))
+        assert refused.value.fix == "szsdlc migrate --apply"
+    result = ops.call("migrate", {"apply": True}, str(old))
+    assert result.resumed and (result.start, result.to) == (1, 3) and files(old) == files(whole)
+    assert ops.call("validate", {}, str(old)).errors == 0
+
+
+def test_killed_before_the_result_is_whole_nothing_has_happened(old, steps, monkeypatch):
+    steps(TWO)
+    before, replace = files(old), os.replace
+
+    def killed(source, target):
+        if str(source).endswith(".new"):
+            raise Killed
+        replace(source, target)
+    monkeypatch.setattr(os, "replace", killed)
+    with pytest.raises(Killed):
+        ops.call("migrate", {"apply": True}, str(old))
+    monkeypatch.setattr(os, "replace", replace)
+    assert files(old) == before and ops.call("migrate", {"apply": True}, str(old)).applied
+
+
+# -- the hooks -------------------------------------------------------------
+
+
+def hook(event, root, path=None):
+    payload = {"cwd": str(root), "tool_input": {"file_path": str(path)} if path else {}}
+    return getattr(hooks, event)(payload)
+
+
+def test_the_hooks_say_a_project_is_behind_and_draw_nothing(old, steps, capsys):
+    steps(TWO)
+    roadmap = old / "roadmaps" / "roadmap.yml"
+    roadmap.write_text(roadmap.read_text().replace("  - WI-0001\n", ""))  # a view would show this
+    before = files(old)
+    hook("session_start", old)
+    assert "szsdlc migrate" in capsys.readouterr().out
+    hook("post_edit", old, roadmap)
+    assert hook("stop", old) == hooks.EXIT_BLOCK
+    assert files(old) == before
+    assert "szsdlc migrate" in capsys.readouterr().err
+
+
+def test_the_hooks_say_a_project_is_ahead_and_still_guard_its_views(ahead, capsys):
+    hook("session_start", ahead)
+    assert "needs szsdlc 0.5.0 or newer" in capsys.readouterr().out
+    assert hook("pre_edit", ahead, ahead / "views" / "board.md") == hooks.EXIT_BLOCK
+    assert hook("pre_edit", ahead, ahead / "src" / "main.py") == 0
+
+
+def test_a_hook_never_sends_a_migration_that_was_cut_short(old, steps, stop_after, capsys, monkeypatch):
+    from szsdlc import backend
+    steps(TWO)
+    restore = stop_after(1)
+    with pytest.raises(Killed):
+        ops.call("migrate", {"apply": True}, str(old))
+    restore()
+    monkeypatch.setattr(backend, "sync_at", lambda *a, **k: pytest.fail("synced"))
+    for event in ("session_start", "user_prompt_submit", "stop"):
+        hook(event, old)
+        captured = capsys.readouterr()
+        assert "szsdlc migrate --apply" in captured.out + captured.err

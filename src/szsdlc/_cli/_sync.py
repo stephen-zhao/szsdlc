@@ -44,8 +44,9 @@ def warn_backend(exc: OSError) -> None:
 #: is the whole of it, `hook` because each handler decides when, `backend`
 #: because it only inspects — wrapping the inspector in the operation it
 #: reports on is how the two got confused — and `refresh` because its whole
-#: promise is that nothing is sent.
-BACKEND_EXEMPT = {"sync", "hook", "backend", "refresh"}
+#: promise is that nothing is sent. `migrate` syncs before and after it
+#: applies, as one change, and its preview changes nothing.
+BACKEND_EXEMPT = {"sync", "hook", "backend", "refresh", "migrate"}
 
 
 def force_utf8_streams() -> None:

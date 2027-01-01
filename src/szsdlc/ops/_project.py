@@ -19,8 +19,8 @@ class Project:
     the files stay the only copy of the truth.
     """
 
-    def __init__(self, start: str | None = None):
-        self.config = config_module.load(start)
+    def __init__(self, start: str | config_module.Config | None = None):
+        self.config = start if isinstance(start, config_module.Config) else config_module.load(start)
         self.ids = IdSpace(self.config)
         self._store: EntityStore | None = None
 

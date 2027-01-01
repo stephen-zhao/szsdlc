@@ -23,7 +23,7 @@ import re
 import shlex
 from pathlib import Path
 
-from . import atomic
+from . import atomic, migrate
 from .config import Config, EntityType
 from .context import age_days
 from .errors import BadInput
@@ -645,7 +645,8 @@ def run(config: Config, store: EntityStore, graph: Graph,
         roadmaps: dict[str, Roadmap] | None = None) -> list[Finding]:
     roadmaps = roadmaps if roadmaps is not None else load_roadmaps(config)
 
-    findings: list[Finding] = []
+    why = migrate.needed(config)
+    findings = [Finding(kind=migrate.FINDING, ref="config", message=why, fix="szsdlc migrate")] if why else []
     findings += unparseable_files(store, graph)
     findings += duplicate_ids(config, store)
     findings += frontmatter_violations(config, store)
@@ -668,8 +669,9 @@ def run(config: Config, store: EntityStore, graph: Graph,
     findings += links_outside(config)
     findings += broken_links(config, store, graph)
     findings += name_mismatches(store)
-    findings += stale_generated(config, store, graph, roadmaps)
-    findings += stale_records(config)
+    if not why:  # the migration draws them; until then nothing may
+        findings += stale_generated(config, store, graph, roadmaps)
+        findings += stale_records(config)
 
     return sorted(findings, key=lambda f: (0 if f.is_error else 1,))
 

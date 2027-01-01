@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .. import atomic
 from .. import config as config_module
+from .. import migrate
 from ..config import Config
 from ..errors import BadInput, ConfigError
 from ._paths import relative
@@ -26,6 +27,8 @@ STARTER_CONFIG = """\
 #
 # drop a type you do not want (`entity_types: {{spike: null}}`), or replace a
 # whole section outright (`entity_types: {{_replace: true, ...}}`).
+{version}
+
 project:
   name: {name}
 """
@@ -174,7 +177,8 @@ def init(params: InitParams, where: str | None) -> InitResult:
     for path in (*_directories(planned), *map(planned.roadmap_path, planned.roadmaps)):
         atomic.check_inside(path, root)
 
-    atomic.write(config_path, STARTER_CONFIG.format(name=params.name or root.name).encode("utf-8"), root=root)
+    atomic.write(config_path, STARTER_CONFIG.format(
+        version=migrate.version_line(), name=params.name or root.name).encode("utf-8"), root=root)
     # Recorded now, before anything reads the project: a store is recorded
     # once it holds a real project (WI-0067), and from inside it the record
     # is what finds it.

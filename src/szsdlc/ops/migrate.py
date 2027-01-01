@@ -1,0 +1,130 @@
+"""szsdlc migrate: bring the whole project to another format, or show what that would change."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ..errors import MigrationUnfinished, Refused
+from ._registry import operation
+from ._types import Data
+
+
+@dataclass(frozen=True)
+class MigrateParams(Data):
+    #: Write it. Without this, nothing is written and the result is the plan.
+    apply: bool = False
+    #: The format to end in, older or newer. None is the one this szsdlc writes.
+    to: int | None = None
+
+
+@dataclass(frozen=True)
+class MigrateChange(Data):
+    """One file: `added`, `changed`, `moved` (from `source`) or `removed`."""
+
+    kind: str
+    path: str
+    source: str | None = None
+
+
+@dataclass(frozen=True)
+class MigrateStep(Data):
+    title: str
+    #: The format the project is in after this step.
+    to: int
+    changes: tuple[MigrateChange, ...]
+
+
+@dataclass(frozen=True)
+class MigrateQuestion(Data):
+    id: str
+    text: str
+
+
+@dataclass(frozen=True)
+class MigrateResult(Data):
+    """The plan, and whether it was carried out."""
+
+    start: int
+    to: int
+    steps: tuple[MigrateStep, ...] = ()
+    #: Journal lines and redrawn views, after the last step.
+    after: tuple[MigrateChange, ...] = ()
+    #: What has to be answered before anything is applied.
+    questions: tuple[MigrateQuestion, ...] = ()
+    #: Errors `validate` would find afterwards, and does not now. They prevent applying.
+    errors: tuple[str, ...] = ()
+    applied: bool = False
+    #: A migration that had been cut short was finished; nothing new was planned.
+    resumed: bool = False
+    #: Why the result could not be sent yet. It is kept locally.
+    problem: str | None = None
+
+
+@operation("migrate", params=MigrateParams, result=MigrateResult, kind="mutation", loads=False)
+def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
+    """Bring the whole project to another format, as one change; or only plan it.
+
+    Applying first syncs, so that what others did is migrated too, and unsent
+    edits are a change of their own. It loads the project by itself, because
+    one whose migration was cut short does not load.
+    """
+    from .. import config as config_module
+    from .. import migrate as core
+
+    root = config_module.root_for(where)
+    try:
+        core.check_finished(root)
+    except MigrationUnfinished:
+        if not params.apply:
+            raise
+        start, to = core.finish(root) or (0, 0)
+        return MigrateResult(start, to, applied=True, resumed=True, problem=_send(root, to))
+
+    plan = core.plan(config_module.load(where), params.to)
+    if plan.is_empty or not params.apply:
+        return _result(plan)
+
+    problem = _send(root, None)
+    if problem:
+        raise Refused(f"migrate: what is not sent yet has to be sent first. {problem}", fix="szsdlc sync")
+    config = config_module.load(where)  # what arrived may have changed anything
+    plan = core.plan(config, params.to)
+    if plan.is_empty:
+        return _result(plan)
+    if plan.questions:
+        raise Refused(f"migrate: {len(plan.questions)} to answer first: "
+                      + "; ".join(f"{question.id}: {question.text}" for question in plan.questions),
+                      fix="szsdlc migrate")
+    if plan.errors:
+        raise Refused(f"migrate: the result would have {len(plan.errors)} new "
+                      f"error{'s' if len(plan.errors) != 1 else ''}, so nothing was written. {plan.errors[0]}",
+                      fix="szsdlc migrate")
+    core.apply(config, plan)
+    return _result(plan, applied=True, problem=_send(root, plan.to))
+
+
+def _send(root, to: int | None) -> str | None:
+    """Sync without drawing. Returns why something is still unsent, if it is."""
+    from .. import backend as backend_module
+
+    reason = "before migrating" if to is None else f"migrate to format {to}"
+    try:
+        report = backend_module.sync_at(root, reason)
+    except OSError as exc:
+        return str(exc)
+    if report is not None and not report.ok:
+        return report.problem
+    backend = backend_module.locate(root)
+    return "Some changes could not be sent." if backend is not None and backend.has_unsent_changes() else None
+
+
+def _result(plan, *, applied: bool = False, problem: str | None = None) -> MigrateResult:
+    def changes(found):
+        return tuple(MigrateChange(change.kind, change.path, change.source) for change in found)
+
+    return MigrateResult(
+        plan.start, plan.to,
+        steps=tuple(MigrateStep(step.title, step.to, changes(step.changes)) for step in plan.steps),
+        after=changes(plan.after),
+        questions=tuple(MigrateQuestion(question.id, question.text) for question in plan.questions),
+        errors=tuple(plan.errors), applied=applied, problem=problem)
