@@ -158,6 +158,25 @@ class Step:
         return bool(self.phases) and "finished" not in self.phases
 
 
+def executed_before(review: str, leads_to: dict[str, tuple[str, ...]], assigned: set[str]) -> set[str]:
+    """The last of the `assigned` steps on each way to `review`: its execution.
+
+    Whatever lies between them is passed over: a plain status, the owner's step,
+    or another review.
+    """
+    found: set[str] = set()
+    seen, look = {review}, [review]
+    while look:
+        after = look.pop()
+        for name in {n for n, to in leads_to.items() if after in to} - seen:
+            seen.add(name)
+            if name in assigned:
+                found.add(name)
+            else:
+                look.append(name)
+    return found
+
+
 @dataclass(frozen=True)
 class Workflow:
     initial: str
@@ -174,6 +193,14 @@ class Workflow:
         """The step of this name, if it has phases: then the name is no status."""
         step = self.steps.get(name)
         return step if step and step.phases else None
+
+    @property
+    def execution(self) -> set[str]:
+        """The steps whose assignees may not review the item."""
+        leads_to = {name: step.to for name, step in self.steps.items()}
+        assigned = {name for name, step in self.steps.items() if step.phases and step.holder == "assignee"}
+        return {name for review, step in self.steps.items() if step.holder == "reviewers"
+                for name in executed_before(review, leads_to, assigned)}
 
     def after_review(self, step: Step, changes: bool) -> str:
         """The status a review sends an item to: its author's step when changes
@@ -877,13 +904,17 @@ def _check_reviewers(name: str, spec: dict[str, Any], state_name: str) -> None:
     if state.get("approvals", Step.approvals) > state.get("max_reviewers", Step.max_reviewers):
         _fail(f"{skey}.approvals", "more approvals are needed than there may be reviewers.",
               f"raise {skey}.max_reviewers, or lower {skey}.approvals")
-    for field_name in ("reviews", "review_commits", "finished_by", "worked_on_by"):
+    for field_name in ("reviews", "review_commits", "finished_by", "executed_by"):
         field_spec, fkey = (spec.get("fields") or {}).get(field_name), f"entity_types.{name}.fields.{field_name}"
         if not field_spec:
             _fail(f"{skey}.holder", f"{name} has no {field_name} field, which a review is kept in.",
                   f"declare {fkey}")
         if field_name != "finished_by" and field_spec["type"] != "array":
             _fail(f"{fkey}.type", "it holds a list.", f"set {fkey}.type to array")
+    assigned = {n for n, s in states.items() if s.get("phases") and s.get("holder", Step.holder) == "assignee"}
+    if not executed_before(state_name, {n: tuple(s.get("to") or ()) for n, s in states.items()}, assigned):
+        _fail(skey, "no step with an assignee comes before it, so whoever did the work could review it.",
+              f"add a step with phases that leads to {state_name}, or give one phases")
     after = [states[n] for n in state.get("to") or () if n != state_name and not states[n].get("abandoned")]
     if not any(s.get("holder") == "author" for s in after):
         _fail(f"{skey}.to", "nothing here takes the item when a reviewer asks for changes.",

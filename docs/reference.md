@@ -260,8 +260,12 @@ szsdlc set WI-0042 status=design.finished                     # mako is released
   or a merge, is nobody's to take over; a person can still clear it.
 - **`finished_by`** is who last finished a step, kept after they are released.
   During review that is the author.
-- **`worked_on_by`** is everyone who has had the item `active` in any step, whether
+- **`executed_by`** is everyone who has had the item `active` in execution, whether
   or not they finished it. None of them may [review](#who-reviews-it-review) it.
+  Anyone else may, also whoever groomed, designed or planned it, or made the
+  changes a reviewer asked for. **Execution** is the last step with an `assignee`
+  before a review; plain statuses and other holders' steps in between do not
+  count. So in `build → test → review` only the testers are kept out.
 
 A step says whose it is with `holder`:
 
@@ -299,7 +303,7 @@ are kept here because agents that share one forge account cannot approve each
 other's pull requests there.
 
 - **Claiming** an item that is open for review moves it to `active`. Everyone in
-  `worked_on_by` is refused, also after somebody else has made the changes a
+  `executed_by` is refused, also after somebody else has made the changes a
   reviewer asked for, and so is a claim when every place is taken. Claiming again after a verdict takes the verdict back. `leave` does not:
   it is refused for whoever asked for changes, until the review ends.
 - **It moves once everyone who claimed it has finished.** Any `request-changes`
@@ -321,12 +325,14 @@ other's pull requests there.
   approved item comes back to review. **Whoever pushes runs it:** until then an
   earlier approval stands.
 - **What to review next.** `next --who W --review` lists the reviews W has to finish,
-  then the items W could claim: nothing W worked on, and with a place left. Unfinished
+  then the items W could claim: nothing W executed, and with a place left. Unfinished
   dependencies do not hide them.
 - **Sent at once** and safe against races, as an assignment is. Whoever loses
   decides again on the latest, so they still get a place if there is one.
+- **Execution comes first.** A review that no step with an `assignee` leads to is
+  refused, since nobody would be known to have done the work.
 - **Opt-in by declaration.** The type declares `reviews`, `review_commits`,
-  `finished_by` and `worked_on_by`, as the default `work_item` and `spike` do.
+  `finished_by` and `executed_by`, as the default `work_item` and `spike` do.
 
 ### How a role signs what it writes
 

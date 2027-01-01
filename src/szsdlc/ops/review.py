@@ -2,7 +2,7 @@
 
 For a workflow with a step whose `holder` is `reviewers`. Several may review
 one item, up to the step's `max_reviewers`, each with a heartbeat and a verdict
-of their own. Whoever worked on it may not. Verdicts are kept here because
+of their own. Whoever executed it may not. Verdicts are kept here because
 agents that share one forge account cannot approve each other's work there.
 
 The item moves once everyone who claimed it has finished: to its author's step
@@ -216,7 +216,7 @@ def is_open_to(entity: Entity, who: str | None) -> bool:
         them = [r for r in them if not _is_quiet(r, entity.config.assignee_stale_after_hours)]
     for step in _steps_to_claim(entity):
         # On coming back, the places are first of all for those who had them,
-        # but for whoever has worked on it since: they lose theirs.
+        # but for whoever has executed it since: they lose theirs.
         taken = [r.who for r in them if r.step in (None, step.name) and not holding.did_the_work(entity, r.who)]
         if (here is None) if who in taken else len(taken) < step.max_reviewers:
             return True
@@ -435,7 +435,7 @@ def review_claim(params: ReviewClaimParams, project: Project) -> ReviewResult:
     def decide(project: Project, entity: Entity) -> list[str]:
         ref = entity.id.text
         if holding.did_the_work(entity, who):
-            raise Refused(f"{ref}: {who} worked on it, so somebody else reviews it.",
+            raise Refused(f"{ref}: {who} executed it, so somebody else reviews it.",
                           fix=f"szsdlc review claim {ref} --who <another name>")
         step = _to_review(entity, params, who)
         if _here(entity) is None:
