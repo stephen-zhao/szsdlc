@@ -209,9 +209,14 @@ def has_to_finish(entity: Entity, who: str) -> bool:
 
 def is_open_to(entity: Entity, who: str | None) -> bool:
     """Could `who`, or just anybody, claim a review of it that they are not doing yet?"""
+    return bool(_open_steps(entity, who))
+
+
+def _open_steps(entity: Entity, who: str | None) -> list[str]:
+    """The steps such a claim could be for."""
     if who is not None and holding.did_the_work(entity, who):
-        return False
-    here, them = _here(entity), reviewers(entity)
+        return []
+    here, them, found = _here(entity), reviewers(entity), []
     if here is not None:  # the claim drops the quiet ones
         them = [r for r in them if not _is_quiet(r, entity.config.assignee_stale_after_hours)]
     for step in _steps_to_claim(entity):
@@ -219,8 +224,41 @@ def is_open_to(entity: Entity, who: str | None) -> bool:
         # but for whoever has executed it since: they lose theirs.
         taken = [r.who for r in them if r.step in (None, step.name) and not holding.did_the_work(entity, r.who)]
         if (here is None) if who in taken else len(taken) < step.max_reviewers:
-            return True
-    return False
+            found.append(step.name)
+    return found
+
+
+def way_in(entity: Entity, who: str, step: str | None = None) -> str:
+    """What `who` can run to get it reviewed, for a refusal: never a claim that would be refused too."""
+    ref, here = entity.id.text, _here(entity)
+    claimable = _open_steps(entity, who)
+    if here is not None and who in [r.who for r in reviewers(entity)] and not holding.did_the_work(entity, who):
+        claimable = [here.name]  # a heartbeat
+    if claimable and step in (None, *claimable):
+        which = f" --step {step or claimable[0]}" if len(_steps_to_claim(entity)) > 1 else ""
+        return f"szsdlc review claim {ref} --who {shlex.quote(who)}{which}"
+    if here is None and holding.did_the_work(entity, who) and holding.holder(entity) in (None, who):
+        # They hand it over, unless somebody else is at work on it, and another claims it from there.
+        workflow = entity.type.workflow
+        left = workflow.step_of(entity.status)
+        for name in [step] if step else left.to if left else ():
+            if workflow.steps[name].holder == "reviewers" and workflow.can_move(entity.status, f"{name}.queued"):
+                return f"szsdlc set {ref} status={name}.queued"
+    return f"szsdlc review show {ref}"
+
+
+def way_back(entity: Entity, who: str) -> str:
+    """What sends an item in review back to its author: a reviewer asking for changes."""
+    them = [r.who for r in reviewers(entity)]
+    name = shlex.quote(who) if who in them else "<reviewer>"
+    return (_verdict_command(entity, CHANGES, name) if them
+            else f"szsdlc review claim {entity.id.text} --who {name}")
+
+
+def _verdict_command(entity: Entity, verdict: str, name: str) -> str:
+    named = commits(entity) or {"<pr>": "<sha>"}
+    return (f"szsdlc review verdict {entity.id.text} {verdict} --who {name} "
+            + " ".join(f"--at {shlex.quote(f'{pr}@{sha}')}" for pr, sha in named.items()))
 
 
 def unmet_verdicts(entity: Entity, step: Step, to_author: bool) -> list[Gate]:
@@ -436,7 +474,7 @@ def review_claim(params: ReviewClaimParams, project: Project) -> ReviewResult:
         ref = entity.id.text
         if holding.did_the_work(entity, who):
             raise Refused(f"{ref}: {who} executed it, so somebody else reviews it.",
-                          fix=f"szsdlc review claim {ref} --who <another name>")
+                          fix=way_in(entity, who, params.step if params.step in entity.type.workflow.steps else None))
         step = _to_review(entity, params, who)
         if _here(entity) is None:
             _enter(project, entity, step)
@@ -489,17 +527,14 @@ def review_verdict(params: ReviewVerdictParams, project: Project) -> ReviewResul
     at = _parse(ref, params.at)
 
     def rerun(entity: Entity) -> str:
-        named = commits(entity) or {"<pr>": "<sha>"}
-        return (f"szsdlc review verdict {ref} {params.verdict} --who {shlex.quote(who)} "
-                + " ".join(f"--at {shlex.quote(f'{pr}@{sha}')}" for pr, sha in named.items()))
+        return _verdict_command(entity, params.verdict, shlex.quote(who))
 
     def decide(project: Project, entity: Entity) -> list[str]:
         step = _here(entity)
         if step is None:
             raise Refused(f"{ref} is {entity.status}, not in review.", fix=f"szsdlc review show {ref}")
         if who not in [r.who for r in reviewers(entity)]:
-            raise Refused(f"{ref}: {who} is not reviewing it.",
-                          fix=f"szsdlc review claim {ref} --who {shlex.quote(who)}")
+            raise Refused(f"{ref}: {who} is not reviewing it.", fix=way_in(entity, who))
         known = commits(entity)
         if missing := [pr for pr in known if pr not in at] or ([] if at else ["the pull request"]):
             raise BadInput(f"{ref}: say which commit of {', '.join(missing)} the verdict covers.",

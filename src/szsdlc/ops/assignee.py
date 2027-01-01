@@ -410,8 +410,9 @@ def _destination(entity: Entity, params: AssigneeSetParams, who: str) -> str | N
                        fix=_again(ref, params, who, options[0]) if options else f"szsdlc show {ref}")
     if not step.assignable:
         if step.holder == "reviewers":
-            raise Refused(f"{ref}: {name} is for its reviewers, not an assignee.",
-                          fix=f"szsdlc review claim {ref} --who {shlex.quote(who)}")
+            from .review import way_in
+
+            raise Refused(f"{ref}: {name} is for its reviewers, not an assignee.", fix=way_in(entity, who, name))
         raise Refused(f"{ref}: {name} is for the {step.holder}, not an assignee.", fix=f"szsdlc show {ref}")
     if params.queue and "queued" not in step.phases:
         raise BadInput(f"assignee set: {name} has no queued phase, so an item is only taken, not given.",
@@ -425,7 +426,7 @@ def _again(ref: str, params: AssigneeSetParams, who: str, step: str | None) -> s
             + (" --queue" if params.queue else ""))
 
 
-def _go(project: Project, entity: Entity, target: str, carrying_on: bool) -> None:
+def _go(project: Project, entity: Entity, target: str, who: str) -> None:
     """Move to `target` under the rules `set` moves by.
 
     Two moves are this command's own. Within a step it goes between `queued`
@@ -441,7 +442,8 @@ def _go(project: Project, entity: Entity, target: str, carrying_on: bool) -> Non
     if here.phase and _state(entity, target).step == here.step and here.phase != "finished":
         entity.set_status(target)
         return
-    if here.phase in ("queued", "active") and not carrying_on:
+    if here.phase in ("queued", "active") and holder(entity) != who:
+        _not_past_others(entity, target, who)
         raise Refused(f"{entity.id.text} is {here.name}; take it there before going on to another step.",
                       fix=f"szsdlc assignee set {entity.id.text} --who <name> --step {here.step}")
     finished = f"{here.step}.finished"
@@ -452,6 +454,21 @@ def _go(project: Project, entity: Entity, target: str, carrying_on: bool) -> Non
         before = entity.status
         workflow_module.move(entity, stop)
         _remember_author(entity, before)
+
+
+def _not_past_others(entity: Entity, target: str, who: str) -> None:
+    """Refuse to take it out of a step that is its reviewers' or its owner's."""
+    from .review import way_back
+
+    steps, here, ref = entity.type.workflow.steps, _state(entity), entity.id.text
+    whose = steps[here.step].holder
+    if steps[here.step].assignable:
+        return
+    if whose == "reviewers" and steps[_state(entity, target).step].holder == "author":
+        raise Refused(f"{ref} is {here.name}; it goes back to its author when a reviewer asks for changes.",
+                      fix=way_back(entity, who))
+    raise Refused(f"{ref} is {here.name}, which is for its {whose}, not an assignee.",
+                  fix=f"szsdlc {'review ' if whose == 'reviewers' else ''}show {ref}")
 
 
 # ---------------------------------------------------------------------------
@@ -570,7 +587,7 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     took_over = current is not None and current != who
     status_before, target = entity.status, _destination(entity, params, who)
     if target is not None:
-        _go(project, entity, target, carrying_on=current == who)
+        _go(project, entity, target, who)
     if current != who:
         _assign(entity, who, now)
         _journal.append_journal(entity, f"assigned to {who}" + (
