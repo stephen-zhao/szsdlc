@@ -60,6 +60,8 @@ Do the first of these that applies, then stop.
    redo that. A person still has to groom or schedule the other rows.
    - `.finished` means the next step is open; a free `.active` or `.queued` was
      let go, so finish that step.
+   - Without phases, a row past its type's `requires_scheduling` may be waiting
+     for a person: take it only if its plan or journal shows work left for you.
    - A row marked `(stale)` has a holder who went quiet. You may take it over;
      the journal will say so.
    - `szsdlc assignee set <ref> --who <name> --session <id>` takes it. If
