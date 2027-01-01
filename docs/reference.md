@@ -1101,7 +1101,7 @@ Fixtures the CLI's tests share are in `tests/_cli/conftest.py`.
 | `skills/decide/SKILL.md` | Author a decision entity |
 | `skills/roadmap/SKILL.md` | Propose horizon and sequence changes, apply via `schedule` |
 | `skills/trace/SKILL.md` | Answer "what satisfies REQ-x / where did WI-y come from" |
-| `skills/role-engineer/SKILL.md` | A role: on a loop, take free work in a scope, ship it, close it when merged |
+| `skills/role-engineer/SKILL.md` | A role: on a loop, take free work in a scope, ship it, revise it when reviewers ask, review what others finished, close it when merged |
 | `skills/role-reviewer/SKILL.md` | A role: on a loop, claim an item up for review, read its PRs, record a verdict |
 | `bin/szsdlc`, `bin/szsdlc.cmd` | Cross-platform launchers resolving the interpreter |
 | `src/szsdlc/cli.py` | The public shim: the entry point, `python -m szsdlc.cli`, and the names other code imports |

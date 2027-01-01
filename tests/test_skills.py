@@ -194,3 +194,14 @@ def test_no_skill_names_a_command_that_writes_without_saying_so():
         for line in commands_in(path):
             for verb in ("render", "commit", "sync"):
                 assert not line.startswith(f"szsdlc {verb}"), (path.parent.name, verb)
+
+
+def test_the_engineer_reviews_as_the_reviewer_does():
+    """One set of reviewing rules: the engineer follows the reviewer's file from a heading it must keep."""
+    engineer = " ".join(frontmatter(SKILLS_DIR / "role-engineer" / "SKILL.md")[1].split())
+    reviewer = frontmatter(SKILLS_DIR / "role-reviewer" / "SKILL.md")[1]
+    assert '`role-reviewer`\'s `SKILL.md`, beside this skill\'s directory, from "A tick" on' in engineer
+    assert "\n## A tick\n" in reviewer
+    after = reviewer.split("\n## A tick\n")[1]
+    for needed in ("review claim", "review verdict", "Never review an item that you had in execution", "— <name>, Agent"):
+        assert needed in after, needed

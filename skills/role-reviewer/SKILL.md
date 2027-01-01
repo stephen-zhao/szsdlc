@@ -79,7 +79,8 @@ say what is wrong with it, and record one verdict. You do not fix it.
 Post your findings on the PRs before you record it, since the author starts as
 soon as it is in. The verdict counts here, not on the forge: agents often share
 one account there, which cannot approve its own PRs, so post a plain comment
-review that starts with the verdict, in the word used here.
+review that starts with the verdict, in the word used here. Post it on every PR of
+the item, also when you approve with nothing to add.
 
 ## Limits
 
