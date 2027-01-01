@@ -220,3 +220,67 @@ def test_a_reviewer_who_makes_the_changes_keeps_the_place(small):
     assert ids(small("next", "--who", "rose", "--review")) == []
     assert ids(small("next", "--who", "mako", "--review")) == [1]
     small("review", "claim", "WI-0001", "--who", "mako")  # as it says
+
+
+# ---------------------------------------------------------------------------
+# startable (WI-0133)
+# ---------------------------------------------------------------------------
+def startable(output: str) -> dict[int, bool]:
+    return {int(row["id"].rpartition("-")[2]): row["startable"] for row in json.loads(output)}
+
+
+def test_next_marks_what_can_be_started_in_a_workflow_with_phases(team):
+    """Not what somebody has, nor what waits for a reviewer or the owner."""
+    marked = startable(team("next", "--json"))
+    assert {n for n, can in marked.items() if can} == {5, 9}
+    assert {1, 2, 3, 4, 6, 7} <= set(marked) and 8 not in marked  # blocked
+    shown = team("next", "--who", "ada").splitlines()
+    assert [line.endswith("(startable)") for line in shown] == [False, False, True, True]
+
+
+def test_a_review_is_startable_for_whoever_it_is_open_to(team):
+    assert startable(team("next", "--who", "mako", "--review", "--json")) == {4: False, 3: True}
+
+
+def test_what_went_quiet_can_be_started_and_what_was_let_go_too(team):
+    item = entities(team.project).by_text("WI-0001")
+    item.doc.set("assignee_seen", "2020-01-01T00:00Z")
+    item.save()
+    assert startable(team("next", "--who", "bob", "--json"))[1]
+    team("assignee", "clear", "WI-0001", "--who", "ada")
+    assert startable(team("next", "--who", "bob", "--json"))[1]
+
+
+def test_grooming_is_not_yet_startable_and_scheduling_makes_it_so(small):
+    small("assignee", "set", "WI-0001", "--who", "ada")
+    small("assignee", "clear", "WI-0001", "--who", "ada")
+    assert startable(small("next", "--json")) == {1: False}
+    small("assignee", "set", "WI-0001", "--who", "ada")
+    small("set", "WI-0001", "status=groom.finished")
+    assert startable(small("next", "--json")) == {1: False}
+    small("schedule", "WI-0001", "--horizon", "now")
+    assert startable(small("next", "--json")) == {1: True}
+    assert ids(small("next", "--who", "ada")) == [1]
+    small("assignee", "set", "WI-0001", "--who", "ada")  # as it says
+
+
+@pytest.mark.parametrize("status,scheduled,can", [
+    ("idea", True, False), ("groomed", True, False), ("ready", False, False),
+    ("ready", True, True), ("designed", True, True),
+])
+def test_startable_in_a_workflow_without_phases(make_project, write_entity, capsys, status, scheduled, can):
+    project = make_project()
+    write_entity("work_item", 1, f"title: Widget\nstatus: {status}\nopened: 2026-08-01\n")
+    if scheduled:
+        roadmap = Roadmap.load(project, "roadmap")
+        roadmap.place("WI-0001", "now")
+        roadmap.save()
+    assert main(["-C", str(project.root), "next", "--json"]) == 0
+    assert startable(capsys.readouterr().out) == {1: can}
+
+
+def test_show_json_says_when_its_type_must_be_scheduled(run, world):
+    _, output, _ = run("show", "WI-0001", "--json")
+    assert json.loads(output)["requires_scheduling"] == {"roadmap": "ready"}
+    _, output, _ = run("show", "REQ-0001", "--json")
+    assert json.loads(output)["requires_scheduling"] == {}

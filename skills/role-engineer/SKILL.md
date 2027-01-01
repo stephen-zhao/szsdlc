@@ -53,15 +53,15 @@ Do the first of these that applies, then stop.
      again (below). It goes back to the same reviewers.
    - Otherwise carry it on: the stage it is in, or the next plan task.
    - If only others have something left to do, go on to step 3.
-3. **Take a free one.** The rows after your own are free. For the scope, add
-   `--horizon <h>` and `--parent <epic>`:
+3. **Take a free one:** the first row in scope marked `(startable)`. For the
+   scope, add `--horizon <h>` and `--parent <epic>`:
    `szsdlc next --who <name> --horizon <h> --limit 0`. The order,
-   dependencies and other holders are already worked out; do not redo that.
-   - Take one that has reached its type's scheduling threshold (a roadmap's
-     `requires_scheduling` in the project config); before it, a person still has
-     to groom it. `.finished` means the next step is open; a free `.active` or
-     `.queued` was let go, so finish that step. Without phases, only take one at
-     the threshold itself.
+   dependencies, other holders and what is ready are already worked out; do not
+   redo that. A person still has to groom or schedule the other rows.
+   - `.finished` means the next step is open; a free `.active` or `.queued` was
+     let go, so finish that step.
+   - Without phases, a row past its type's `requires_scheduling` may be waiting
+     for a person: take it only if its plan or journal shows work left for you.
    - A row marked `(stale)` has a holder who went quiet. You may take it over;
      the journal will say so.
    - `szsdlc assignee set <ref> --who <name> --session <id>` takes it. If

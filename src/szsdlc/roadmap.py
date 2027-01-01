@@ -122,6 +122,19 @@ def missing_placement(workflow: Workflow, before: str | None, after: str,
             and needs_placement(workflow, after, threshold))
 
 
+def ready_to_start(workflow: Workflow, status: str | None, threshold: str, placed: bool) -> bool:
+    """Is an entity at `status` groomed, and `placed` on the roadmap where it has to be?
+
+    Of a step, its last phase will do: taking the entity from there is what
+    moves it out.
+    """
+    step = workflow.phased(threshold)
+    if step is not None and status == step.statuses[-1]:
+        return placed
+    return bool(has_reached(workflow, status, threshold)) and (
+        placed or not needs_placement(workflow, status, threshold))
+
+
 # ---------------------------------------------------------------------------
 # The record
 # ---------------------------------------------------------------------------
