@@ -101,7 +101,7 @@ def test_the_retry_after_a_failed_send_repeats_what_was_asked(machines, workdir,
     machines("one")
     give_build_phases(workdir)
     monkeypatch.setattr(assignee_ops, "_send", lambda project, reason, path=None: SimpleNamespace(
-        exchanged=reason.startswith("before"), problem="no network", fix=None))
+        exchanged=lambda path: reason.startswith("before"), problem="no network", fix=None))
     assert run("assignee", "set", "WI-0001", "--who", "one", "--step", "build", "--queue") == EXIT_REFUSED
     assert "szsdlc assignee set WI-0001 --who one --step build --queue" in capsys.readouterr().err
 
@@ -187,7 +187,7 @@ def test_a_move_decides_on_what_others_sent(let_go, capsys):
     assert held(capsys) == "status: build.finished"
 
 
-def test_a_change_that_is_not_to_the_item_itself_stops_nobody(let_go, unaware, workdir):
+def test_a_change_that_is_not_to_the_item_itself_stops_nobody(let_go, unaware, workdir, capsys):
     from szsdlc import backend
 
     let_go("one")
@@ -197,6 +197,25 @@ def test_a_change_that_is_not_to_the_item_itself_stops_nobody(let_go, unaware, w
     let_go("two")
     unaware()
     assert run("set", "WI-0001", "status=build.finished") == 0
+    assert held(capsys) == "status: build.finished"
+
+
+def test_dropping_what_others_may_have_taken_by_now(let_go, capsys):
+    """One machine still has it in a plain status, and the other has started it."""
+    let_go("one")
+    run("new", "work_item", "--title", "Second")
+    for status in ("groomed", "ready"):
+        run("set", "WI-0002", f"status={status}")
+    assert run("sync") == 0
+    let_go("two")
+    assert run("sync") == 0
+    let_go("one")
+    assert run("assignee", "set", "WI-0002", "--who", "carol") == 0
+    let_go("two")
+    capsys.readouterr()
+    assert run("drop", "WI-0002", "--reason", "not needed") == 0
+    assert "unassigned (was carol)" in capsys.readouterr().out
+    assert run("sync") == 0
 
 
 def test_between_plain_statuses_nothing_is_sent_early(let_go, bare, monkeypatch, capsys):
@@ -218,5 +237,20 @@ def test_files_the_repository_ignores_stop_no_change(let_go, workdir, bare):
     (root / ".gitignore").write_text("*.log\n", encoding="utf-8")
     (root / "work-items" / "run.log").write_text("x\n", encoding="utf-8")
     assert run(*TAKE) == 0
-    assert run("set", "WI-0001", "status=build.finished") == 0
+    assert last_commit(bare) == "szsdlc: assign WI-0001 to carol"
+    assert run("set", "WI-0001", "status=build.finished", "title=Renamed") == 0
     assert last_commit(bare) == "szsdlc: WI-0001 build.active to build.finished"
+
+
+def test_an_item_the_repository_ignores_is_not_assigned(let_go, workdir, capsys):
+    """Nobody else would ever see it."""
+    from szsdlc import backend
+
+    let_go("one")
+    (backend.project_sdlc_root(workdir) / ".gitignore").write_text("work-items/WI-0002*\n", encoding="utf-8")
+    run("new", "work_item", "--title", "Unseen")
+    capsys.readouterr()
+    assert run("assignee", "set", "WI-0002", "--who", "carol") == EXIT_REFUSED
+    assert "ignored by the repository" in capsys.readouterr().err
+    run("assignee", "show", "WI-0002")
+    assert "carol" not in capsys.readouterr().out

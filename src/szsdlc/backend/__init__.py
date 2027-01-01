@@ -127,17 +127,18 @@ class SyncReport:
     note: str | None = None
     problem: str | None = None
     fix: str | None = None
-    #: The problem is only files that can never be sent; the rest went both ways.
-    only_left_out: bool = False
+    #: Set when the problem is only these files or directories, which can never
+    #: be sent; the rest went both ways.
+    left_out: tuple[Path, ...] = ()
 
     @property
     def ok(self) -> bool:
         return self.problem is None
 
-    @property
-    def exchanged(self) -> bool:
-        """Were others' changes taken in, and what can be sent, sent?"""
-        return self.ok or self.only_left_out
+    def exchanged(self, path: Path) -> bool:
+        """Were others' changes taken in, and is `path` among what was sent?"""
+        return self.ok or bool(self.left_out) and not any(
+            path == left or left in path.parents for left in self.left_out)
 
 
 def _deprecated(old: str, new: str) -> None:

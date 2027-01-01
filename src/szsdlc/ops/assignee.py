@@ -325,14 +325,16 @@ def changes_hands(entity: Entity, status: str) -> bool:
     """Would a move to `status` decide who may hold it?
 
     That is any move into, out of or within a step with phases, and ending an
-    item that somebody holds. Between plain statuses the holder stays.
+    item that somebody holds or, where there are such steps, may have taken by
+    now. Between plain statuses the holder stays.
     """
     workflow = entity.type.workflow
     if HOLDER not in entity.type.fields or status not in workflow.states:
         return False
     steps = (workflow.step_of(entity.status), workflow.step_of(status))
     return (any(step is not None and step.phases for step in steps)
-            or workflow.is_terminal(status) and holder(entity) is not None)
+            or workflow.is_terminal(status) and (
+                holder(entity) is not None or any(step.phases for step in workflow.steps.values())))
 
 
 def follow_status(entity: Entity, before: str | None) -> list[str]:
@@ -489,7 +491,7 @@ def send_move(project: Project, entity: Entity, path: Path, before: str | None) 
     """Send a move that `changes_hands`; `path` is where the item was before it. Refused if it lost a race."""
     ref, after = entity.id.text, entity.status
     report = _send(project, f"{ref} {before} to {after}", path)
-    if report is not None and not report.exchanged:
+    if report is not None and not report.exchanged(entity.path):
         _withdraw(project, ref, report.problem)
         raise Refused(f"{ref}: {before} → {after} could not be sent, so nothing was changed: {report.problem}",
                       fix=f"szsdlc show {ref}, then rerun if it still applies")
@@ -502,8 +504,9 @@ def _take_in(project: Project, ref: str) -> Project:
     failure refuses before anything is written, so a take never rests on a
     stale view of who holds what.
     """
+    path = project.entity(ref).path
     report = _send(project, f"before changing who has {ref}")
-    if report is not None and not report.exchanged:
+    if report is not None and not report.exchanged(path):
         raise Refused(f"{ref}: cannot see what others have sent: {report.problem}",
                       fix=report.fix or "szsdlc sync")
     return Project(str(project.config.root))
@@ -616,7 +619,7 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     _views.redraw(project)
 
     report = _send(project, f"assign {ref} to {who}", entity.path)
-    if report is not None and not report.exchanged:
+    if report is not None and not report.exchanged(entity.path):
         raise _lost_the_race(project, ref, who, params, report.problem)
     return _result(entity, hours, current, took_over, status_before)
 
@@ -663,7 +666,7 @@ def assignee_clear(params: AssigneeClearParams, project: Project) -> AssigneeRes
     _views.redraw(project)
 
     report = _send(project, f"unassign {ref}")
-    if report is not None and not report.exchanged:
+    if report is not None and not report.exchanged(entity.path):
         raise Refused(f"assignee: {ref} was unassigned locally, but not sent: "
                       f"{report.problem}", fix=report.fix or "szsdlc sync")
     return _result(entity, hours, current)

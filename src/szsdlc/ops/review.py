@@ -409,7 +409,7 @@ def _change(params: Any, project: Project, reason: str,
         entity.save()
         _views.redraw(project)
         report = holding._send(project, f"{reason} {ref}", entity.path)
-        if report is None or report.exchanged:
+        if report is None or report.exchanged(entity.path):
             return _result(entity, notes, before)
         holding._withdraw(project, ref, report.problem)
     raise Refused(f"{ref}: the review could not be sent, so nothing was changed: {report.problem}",

@@ -506,7 +506,8 @@ class GitBackend(RetiredNames):
         if self._contested is None:
             return False
         clone = self.project_sdlc_store_dir.resolve()
-        path = self._contested.resolve().relative_to(clone).as_posix()
+        # The tracked file itself, also where that is a link.
+        path = (self._contested.parent.resolve() / self._contested.name).relative_to(clone).as_posix()
         base = self._git("merge-base", "HEAD", upstream, timeout=LOCAL_TIMEOUT).stdout.strip()
         return self._git("diff", "--quiet", base, upstream, "--", f":(top,literal){path}",
                          check=False, timeout=LOCAL_TIMEOUT).returncode != 0
@@ -615,7 +616,7 @@ class GitBackend(RetiredNames):
         ignored = [line for line in listed.stdout.splitlines() if line.strip()]
         if ignored:
             count = len(ignored)
-            report.only_left_out = True
+            report.left_out = tuple(self.project_sdlc_store_dir / line.rstrip("/") for line in ignored)
             report.problem = (f"{count} path{'s' if count != 1 else ''} in the project "
                               f"{'are' if count != 1 else 'is'} ignored by the repository "
                               f"and not synced: {ignored[0]}"
