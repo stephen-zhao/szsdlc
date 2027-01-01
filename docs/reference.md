@@ -264,8 +264,8 @@ szsdlc set WI-0042 status=design.finished                     # mako is released
   or not they finished it. None of them may [review](#who-reviews-it-review) it.
   Anyone else may, also whoever groomed, designed or planned it, or made the
   changes a reviewer asked for. **Execution** is the last step with an `assignee`
-  before a review; plain statuses and other holders' steps in between do not
-  count. So in `build → test → review` only the testers are kept out.
+  before a review; other holders' steps in between do not count. So in
+  `build → test → review` only the testers are kept out.
 
 A step says whose it is with `holder`:
 
@@ -329,8 +329,10 @@ other's pull requests there.
   dependencies do not hide them.
 - **Sent at once** and safe against races, as an assignment is. Whoever loses
   decides again on the latest, so they still get a place if there is one.
-- **Execution comes first.** A review that no step with an `assignee` leads to is
-  refused, since nobody would be known to have done the work.
+- **Execution comes first, and has phases.** The config is refused when no step with
+  an `assignee` leads to the review, and when one that does has no `active` phase:
+  nobody would be known to have done the work. That goes for a plain status too. For
+  one that only says the work is done, use the `finished` phase of the step itself.
 - **Opt-in by declaration.** The type declares `reviews`, `review_commits`,
   `finished_by` and `executed_by`, as the default `work_item` and `spike` do.
 

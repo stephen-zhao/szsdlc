@@ -142,13 +142,10 @@ def test_everyone_who_had_it_in_execution_is_kept_out(make):
     claim(do, "bob")
 
 
-@pytest.mark.parametrize("between", [
-    {"built": {"to": ["review", "dropped"]}},
-    {"built": {"phases": ["queued"], "to": ["review", "dropped"], "holder": "owner"}},
-])
-def test_what_lies_between_the_execution_and_the_review_hides_nobody(make, between):
-    do = make(build={**STATES["build"], "to": ["built", "dropped"]}, **between)
-    do("set", "WI-0001", "status=built" if "phases" not in between["built"] else "status=built.queued")
+def test_what_lies_between_the_execution_and_the_review_hides_nobody(make):
+    do = make(build={**STATES["build"], "to": ["built", "dropped"]},
+              built={"phases": ["queued"], "to": ["review", "dropped"], "holder": "owner"})
+    do("set", "WI-0001", "status=built.queued")
     assert "ada executed it" in claim(do, "ada", code=EXIT_REFUSED)
     claim(do, "bob")
 
@@ -439,7 +436,13 @@ def test_show(do):
     ({"review": {**STATES["review"], "to": ["revise", "dropped"]}, "build": {
         **STATES["build"], "to": ["review", "merge", "dropped"]}}, "once it is approved"),
     ({"build": {**STATES["build"], "max_reviewers": 1}}, "build.max_reviewers"),
-    ({"build": {"to": ["review", "dropped"]}}, "whoever did the work could review it"),
+    ({"build": {**STATES["build"], "to": ["dropped"]}}, "no step with an assignee comes before it"),
+    # The work is done in a step that does not know who does it, whoever had the step before.
+    ({"build": {**STATES["build"], "to": ["execute"]}, "execute": {"to": ["review", "dropped"]}},
+     "states.execute.phases: review follows it"),
+    ({"build": {**STATES["build"], "phases": ["queued", "finished"]}}, "states.build.phases: review follows it"),
+    # One way round a step that does know is enough to hide somebody.
+    ({"hotfix": {"to": ["review", "dropped"]}}, "states.hotfix.phases: review follows it"),
 ])
 def test_a_review_that_leads_nowhere_is_refused(make_project, changes, says):
     with pytest.raises(ConfigError) as excinfo:

@@ -161,7 +161,7 @@ class Step:
 def executed_before(review: str, leads_to: dict[str, tuple[str, ...]], assigned: set[str]) -> set[str]:
     """The last of the `assigned` steps on each way to `review`: its execution.
 
-    Whatever lies between them is passed over: a plain status, the owner's step,
+    Whatever lies between them is passed over: the owner's step, the author's,
     or another review.
     """
     found: set[str] = set()
@@ -198,7 +198,7 @@ class Workflow:
     def execution(self) -> set[str]:
         """The steps whose assignees may not review the item."""
         leads_to = {name: step.to for name, step in self.steps.items()}
-        assigned = {name for name, step in self.steps.items() if step.phases and step.holder == "assignee"}
+        assigned = {name for name, step in self.steps.items() if step.holder == "assignee"}
         return {name for review, step in self.steps.items() if step.holder == "reviewers"
                 for name in executed_before(review, leads_to, assigned)}
 
@@ -911,10 +911,19 @@ def _check_reviewers(name: str, spec: dict[str, Any], state_name: str) -> None:
                   f"declare {fkey}")
         if field_name != "finished_by" and field_spec["type"] != "array":
             _fail(f"{fkey}.type", "it holds a list.", f"set {fkey}.type to array")
-    assigned = {n for n, s in states.items() if s.get("phases") and s.get("holder", Step.holder) == "assignee"}
-    if not executed_before(state_name, {n: tuple(s.get("to") or ()) for n, s in states.items()}, assigned):
+    assigned = {n for n, s in states.items() if s.get("holder", Step.holder) == "assignee"}
+    execution = executed_before(state_name, {n: tuple(s.get("to") or ()) for n, s in states.items()}, assigned)
+    if not execution:
         _fail(skey, "no step with an assignee comes before it, so whoever did the work could review it.",
-              f"add a step with phases that leads to {state_name}, or give one phases")
+              f"add a step with phases that leads to {state_name}")
+    for before in sorted(execution):
+        # Who executed is recorded while they have it `active`, and a plain status has no such phase.
+        if "active" not in (states[before].get("phases") or ()):
+            bkey = f"entity_types.{name}.workflow.states.{before}"
+            _fail(f"{bkey}.phases", f"{state_name} follows it, and without an active phase nobody is known to "
+                  "have done the work, so they could review it.",
+                  f"set {bkey}.phases to [queued, active, finished]; or, if no work is done there, "
+                  f"remove {before} and use the finished phase of the step before it")
     after = [states[n] for n in state.get("to") or () if n != state_name and not states[n].get("abandoned")]
     if not any(s.get("holder") == "author" for s in after):
         _fail(f"{skey}.to", "nothing here takes the item when a reviewer asks for changes.",
