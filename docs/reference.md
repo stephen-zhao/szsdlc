@@ -309,7 +309,8 @@ other's pull requests there.
 - **It moves once everyone who claimed it has finished.** Any `request-changes`
   sends it to the step in `to` with `holder: author`, whether or not it has what
   the review step itself requires to end. Nothing else does: `assignee set --step`
-  for that step is refused during the review, and names the verdict. Otherwise it goes to the
+  for that step is refused during the review, and names the verdict, or the claim that
+  comes first when nobody is reviewing. Otherwise it goes to the
   first other entry of `to` that is not `abandoned`, or, with too few approvals,
   stays open to another reviewer. `set` cannot go round this, but the owner can
   force an item to its end.

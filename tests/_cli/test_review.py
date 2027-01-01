@@ -368,7 +368,8 @@ def test_taking_it_back_from_review_names_the_verdict_that_does(do):
 
     do("set", "WI-0001", "status=review.queued")
     assert follow(do, take_back(), reviewer="mako") == "review claim WI-0001 --who mako"  # nobody has yet
-    assert "--at <pr>@<sha>" in take_back().replace("'", "")
+    assert ("Fix: szsdlc review verdict WI-0001 request-changes --who <reviewer> --at '<pr>@<sha>'"
+            in take_back().splitlines())
     update(do, "--at", ONE)
     assert "--who mako" in take_back("mako")
     assert follow(do, take_back(), reviewer="mako") == f"review verdict WI-0001 request-changes --who mako --at '{ONE}'"
@@ -381,7 +382,7 @@ def test_whoever_did_the_work_is_never_told_to_claim_the_review(do):
         return [claim(do, "ada", code=EXIT_REFUSED),
                 do("assignee", "set", "WI-0001", "--who", "ada", "--step", "review", code=EXIT_REFUSED)]
 
-    assert all("Fix: szsdlc set WI-0001 status=review.queued" in said for said in refusals())
+    assert all("Fix: szsdlc set WI-0001 status=review.queued" in said.splitlines() for said in refusals())
     follow(do, refusals()[0])
     assert now(do)[0] == "review.queued"
     for said in [*refusals(), do("assignee", "set", "WI-0001", "--who", "ada", code=EXIT_REFUSED),
@@ -396,6 +397,23 @@ def test_others_are_told_to_claim_it_while_there_is_a_place(do):
     assert follow(do, do("assignee", "set", "WI-0001", "--who", "rose", code=EXIT_REFUSED)) \
         == "review claim WI-0001 --who rose"  # a heartbeat
     assert follow(do, verdict(do, "cy", "approve", code=EXIT_REFUSED)) == "review show WI-0001"
+
+
+def test_the_claim_named_is_for_a_review_with_a_place(make):
+    """Two reviews may follow. Those who did the first have it again, so it is full."""
+    do = make(build={"phases": ["queued", "active", "finished"], "to": ["review", "audit", "dropped"]},
+              review={**STATES["review"], "max_reviewers": 1},
+              audit={**STATES["review"], "to": ["revise", "done", "dropped"]},
+              revise={"phases": ["active", "finished"], "to": ["review", "audit", "dropped"], "holder": "author"})
+    do("review", "claim", "WI-0001", "--who", "mako", "--step", "review")
+    verdict(do, "mako", "request-changes")
+    do("assignee", "set", "WI-0001", "--who", "ada")
+    do("set", "WI-0001", "status=revise.finished")
+    def asks_for(step):
+        return do("assignee", "set", "WI-0001", "--who", "rose", "--step", step, code=EXIT_REFUSED)
+    assert follow(do, asks_for("review")) == "review show WI-0001"
+    assert follow(do, asks_for("audit")) == "review claim WI-0001 --who rose --step audit"
+    assert now(do) == ("audit.active", {"rose": "active"})  # mako's place was in the other review
 
 
 def test_what_waits_for_the_owner_is_not_taken_from_them(do):

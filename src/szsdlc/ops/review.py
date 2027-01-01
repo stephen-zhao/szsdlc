@@ -209,9 +209,14 @@ def has_to_finish(entity: Entity, who: str) -> bool:
 
 def is_open_to(entity: Entity, who: str | None) -> bool:
     """Could `who`, or just anybody, claim a review of it that they are not doing yet?"""
+    return bool(_open_steps(entity, who))
+
+
+def _open_steps(entity: Entity, who: str | None) -> list[str]:
+    """The steps such a claim could be for."""
     if who is not None and holding.did_the_work(entity, who):
-        return False
-    here, them = _here(entity), reviewers(entity)
+        return []
+    here, them, found = _here(entity), reviewers(entity), []
     if here is not None:  # the claim drops the quiet ones
         them = [r for r in them if not _is_quiet(r, entity.config.assignee_stale_after_hours)]
     for step in _steps_to_claim(entity):
@@ -219,25 +224,26 @@ def is_open_to(entity: Entity, who: str | None) -> bool:
         # but for whoever has executed it since: they lose theirs.
         taken = [r.who for r in them if r.step in (None, step.name) and not holding.did_the_work(entity, r.who)]
         if (here is None) if who in taken else len(taken) < step.max_reviewers:
-            return True
-    return False
+            found.append(step.name)
+    return found
 
 
 def way_in(entity: Entity, who: str, step: str | None = None) -> str:
     """What `who` can run to get it reviewed, for a refusal: never a claim that would be refused too."""
     ref, here = entity.id.text, _here(entity)
-    options = [s.name for s in _steps_to_claim(entity)]
-    if (step in (None, *options) and not holding.did_the_work(entity, who)
-            and (is_open_to(entity, who) or here is not None and who in [r.who for r in reviewers(entity)])):
-        which = f" --step {step or options[0]}" if len(options) > 1 else ""
+    claimable = _open_steps(entity, who)
+    if here is not None and who in [r.who for r in reviewers(entity)] and not holding.did_the_work(entity, who):
+        claimable = [here.name]  # a heartbeat
+    if claimable and step in (None, *claimable):
+        which = f" --step {step or claimable[0]}" if len(_steps_to_claim(entity)) > 1 else ""
         return f"szsdlc review claim {ref} --who {shlex.quote(who)}{which}"
-    # Whoever did the work hands it over, and somebody else claims it from there.
-    workflow = entity.type.workflow
-    left = workflow.step_of(entity.status)
-    for name in [step] if step else left.to if left else ():
-        if here is None and workflow.steps[name].holder == "reviewers" and workflow.can_move(
-                entity.status or "", f"{name}.queued"):
-            return f"szsdlc set {ref} status={name}.queued"
+    if here is None and holding.did_the_work(entity, who):
+        # They hand it over, and somebody else claims it from there.
+        workflow = entity.type.workflow
+        left = workflow.step_of(entity.status)
+        for name in [step] if step else left.to if left else ():
+            if workflow.steps[name].holder == "reviewers" and workflow.can_move(entity.status, f"{name}.queued"):
+                return f"szsdlc set {ref} status={name}.queued"
     return f"szsdlc review show {ref}"
 
 
