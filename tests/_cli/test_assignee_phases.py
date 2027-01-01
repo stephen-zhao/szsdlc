@@ -245,3 +245,14 @@ def test_refining_remembers_who_had_the_idea(make_project, capsys):
         assert main(["-C", str(project.root), *argv]) == 0, capsys.readouterr().err
     idea = entities(project).by_text("IDEA-0001")
     assert (idea.status, idea.field("assignee"), idea.field("finished_by")) == ("refined", None, "ada")
+
+
+def test_ticked_tasks_are_only_questioned_while_someone_should_still_move_it(team):
+    """Once built it waits for a review or a merge, where all of them ticked is right."""
+    def questioned():
+        return [n for n in range(1, 10) if f"WI-000{n}  every task is ticked" in team("validate")]
+
+    for home in (team.project.root / "work-items").iterdir():
+        (home / "plan.md").write_text("- [x] it\n", encoding="utf-8")
+    team("render")
+    assert questioned() == [1, 2, 5, 8, 9]  # not 3, 4, 6 and 7: made, in review, approved

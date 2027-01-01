@@ -45,6 +45,6 @@ Something out of scope turns up: capture it and keep going —
 
 ## Finishing
 
-When every box is ticked, hand off to `/szsdlc:close`. Do not set a terminal
-status here — closing has its own verification, and skipping it is how work
-gets marked done twice and finished never.
+When every box is ticked, `szsdlc set WI-0042 'status=?'` names the next move. Make
+it if it finishes the step or hands it over for review, and stop there. If it ends
+the item, go to `/szsdlc:close` instead: closing has its own verification.

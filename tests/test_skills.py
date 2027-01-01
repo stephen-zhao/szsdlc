@@ -29,12 +29,12 @@ EXPECTED = {
     "capture", "refine", "spike", "design", "plan",
     "execute", "close", "decide", "roadmap", "trace",
     # Roles: a whole job on a loop, composed from the stage skills above.
-    "role-engineer",
+    "role-engineer", "role-reviewer",
 }
 
 #: Mutating skills the model must not invoke on its own initiative. Each writes
 #: to the project *and* to the codebase, so they are typed deliberately.
-MUST_NOT_SELF_INVOKE = {"execute", "close", "role-engineer"}
+MUST_NOT_SELF_INVOKE = {"execute", "close", "role-engineer", "role-reviewer"}
 
 #: A primitive wraps judgment around one stage: 50 lines and 12 commands.
 #: A role (`role-…`) does a whole job by composing the primitives, so it gets
@@ -160,6 +160,17 @@ def test_every_command_mentioned_actually_parses(skill):
             parser.parse_args(argv)
         except SystemExit:  # pragma: no cover - the failure message is the point
             pytest.fail(f"{skill.parent.name}: `{line}` does not parse")
+
+
+def test_the_skills_for_a_stage_of_work_name_no_status(skill):
+    """Every project names its own, so `set <ref> 'status=?'` is how a skill finds the next.
+
+    A spike and a decision are types szsdlc ships whole, and their skills are about them.
+    """
+    if skill.parent.name in {"spike", "decide"}:
+        return
+    named = re.findall(r"status=(\S+)", frontmatter(skill)[1])
+    assert [status for status in named if not status.startswith("?")] == []
 
 
 def test_skills_are_cross_referenced_by_slash_name(skill):

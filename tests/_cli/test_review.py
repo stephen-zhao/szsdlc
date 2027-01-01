@@ -322,6 +322,17 @@ def test_a_commit_is_named_as_pr_at_sha(do, at):
     assert "is not <pr>@<sha>" in update(do, "--at", at, code=EXIT_BAD_INPUT)
 
 
+def test_an_author_is_told_to_hand_it_over_not_to_claim_it(do):
+    """Whoever did the work is refused the claim, so naming it would be a dead end."""
+    claim(do, "mako")
+    verdict(do, "mako", "request-changes")
+    do("assignee", "set", "WI-0001", "--who", "ada")
+    for asked in ("?", "review"):
+        assert "Fix: szsdlc set WI-0001 status=review.queued" in do("set", "WI-0001", f"status={asked}", code=EXIT_REFUSED)
+    do("set", "WI-0001", "status=review.queued")
+    assert now(do) == ("review.queued", {"mako": "queued"})
+
+
 # ---------------------------------------------------------------------------
 # Going quiet
 # ---------------------------------------------------------------------------

@@ -38,8 +38,8 @@ rewriting the file, so one change moves one thing.
 - **Uncovered requirements are a real signal.** `szsdlc list --uncovered`
   finds approved definitions nothing implements. Those are commitments
   already made and not yet scheduled.
-- **Unscheduled ready work is a symptom, not a queue.** Either it should be
-  on a horizon or it should not be ready. Both fixes are cheap; leaving it is
+- **Unscheduled groomed work is a symptom, not a queue.** Either it should be
+  on a horizon or it is not really groomed. Both fixes are cheap; leaving it is
   what makes the count climb until people stop reading it.
 
 ## Propose, then apply

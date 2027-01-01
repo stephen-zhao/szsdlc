@@ -11,7 +11,7 @@ re-deciding it. Write it for whoever inherits this in six months.
 ```bash
 szsdlc show WI-0042 --context      # what it implements, what blocks it
 szsdlc trace WI-0042               # where it came from
-szsdlc set WI-0042 status=designing
+szsdlc set WI-0042 'status=?'        # refused, and names the move that starts it
 ```
 
 Read the requirements it implements before writing a line. A design that
@@ -43,5 +43,6 @@ buried in one work item's design. Use `/szsdlc:decide`, then
 
 ## Finishing
 
-`szsdlc set WI-0042 status=designed`, refused until the design artifact
-exists. Then `/szsdlc:plan`. Work that needs no design skips this skill.
+Run `szsdlc set WI-0042 'status=?'` again and make the move it names. That is
+refused until the design artifact exists. Then `/szsdlc:plan`. Work that needs
+no design skips this skill.

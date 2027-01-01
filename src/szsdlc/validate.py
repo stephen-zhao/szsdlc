@@ -225,6 +225,8 @@ def idle_reviews(store: EntityStore) -> list[Finding]:
 
 
 def progress_disagreements(store: EntityStore) -> list[Finding]:
+    """Work whose tasks are all ticked and which nobody has moved on."""
+    from .ops.assignee import is_built
     from .workflow import command_for, suggested_next
 
     findings = []
@@ -232,7 +234,7 @@ def progress_disagreements(store: EntityStore) -> list[Finding]:
         progress = entity.progress
         if progress is None or not progress.total:
             continue
-        if progress.complete and not entity.is_terminal:
+        if progress.complete and not entity.is_terminal and not is_built(entity):
             findings.append(Finding(
                 kind="progress-disagreement", ref=entity.id.text, level="warning",
                 message=f"every task is ticked but status is {entity.status}",
