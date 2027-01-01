@@ -127,10 +127,17 @@ class SyncReport:
     note: str | None = None
     problem: str | None = None
     fix: str | None = None
+    #: The problem is only files that can never be sent; the rest went both ways.
+    only_left_out: bool = False
 
     @property
     def ok(self) -> bool:
         return self.problem is None
+
+    @property
+    def exchanged(self) -> bool:
+        """Were others' changes taken in, and what can be sent, sent?"""
+        return self.ok or self.only_left_out
 
 
 def _deprecated(old: str, new: str) -> None:
@@ -242,6 +249,12 @@ class Backend(Protocol):
     # locally. With nothing unsent, a command that changed something asks for
     # it, so files it wrote that will never be sent are still reported
     # (WI-0086). A backend without it reports nothing there.
+    #
+    # `sync_unless_changed(reason, path) -> SyncReport` is a sync that sends
+    # nothing, and reports a problem, when somebody else has changed the file at
+    # `path` since this store last took theirs in. It is for a change that was
+    # decided on what that file said: merged as text, both could stand where
+    # only one may (WI-0149). Without it, `sync` is used.
 
     def sync(self, reason: str) -> SyncReport:
         """Send unsent changes and take in others', as this sdlc backend defines.
@@ -1194,18 +1207,24 @@ def locate(start: Path | str | None = None) -> Backend | None:
 
 
 def sync(backend: Backend, reason: str, *, only_if_changed: bool = False,
-         report_unsyncable: bool = False) -> SyncReport | None:
+         report_unsyncable: bool = False, unless_changed: Path | None = None) -> SyncReport | None:
     """Sync one project sdlc store. None when there was nothing to do.
 
     With `only_if_changed` and nothing unsent, `report_unsyncable` asks the
     backend, locally, for what a sync would have said about files it cannot
     send (ignored ones): a terminal command that wrote only those still hears
     of them (WI-0086). That report, or None, is returned instead.
+
+    `unless_changed` is a file the change being sent rests on: when somebody
+    else has changed it meanwhile, nothing is sent and the report says so.
     """
     with _locked(backend.project_sdlc_store_dir):
         if only_if_changed and not backend.has_unsent_changes():
             unsyncable = getattr(backend, "unsyncable_report", None)
             return unsyncable() if report_unsyncable and unsyncable is not None else None
+        guarded = getattr(backend, "sync_unless_changed", None)
+        if unless_changed is not None and guarded is not None:
+            return guarded(reason, unless_changed)
         return backend.sync(reason)
 
 
@@ -1234,12 +1253,14 @@ def in_claude_turn() -> bool:
 
 
 def sync_at(start: Path | str | None, reason: str, *,
-            only_if_changed: bool = False, report_unsyncable: bool = False) -> SyncReport | None:
+            only_if_changed: bool = False, report_unsyncable: bool = False,
+            unless_changed: Path | None = None) -> SyncReport | None:
     """Sync the project sdlc store serving `start`; None when there is none. See `sync`."""
     backend = locate(start)
     if backend is None:
         return None
-    return sync(backend, reason, only_if_changed=only_if_changed, report_unsyncable=report_unsyncable)
+    return sync(backend, reason, only_if_changed=only_if_changed, report_unsyncable=report_unsyncable,
+                unless_changed=unless_changed)
 
 
 def describe_problem(report: SyncReport | None) -> str | None:

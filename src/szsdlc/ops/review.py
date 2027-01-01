@@ -19,8 +19,8 @@ covers `review_commits`.
 
 Changes reach the backend at once and are race-safe as an assignment is
 (`ops.assignee`), except that the losing side decides again on the latest: there
-may still be a place. That rests on git refusing to merge two people's changes
-to one review, so its two fields are one line each, side by side.
+may still be a place. Other edits to the item are merged by git as text, so the
+two fields of a review are one line each, side by side: then a clash conflicts.
 """
 
 from __future__ import annotations
@@ -408,8 +408,8 @@ def _change(params: Any, project: Project, reason: str,
         notes += _settle(project, entity)
         entity.save()
         _views.redraw(project)
-        report = holding._send(project, f"{reason} {ref}")
-        if report is None or report.ok:
+        report = holding._send(project, f"{reason} {ref}", entity.path)
+        if report is None or report.exchanged:
             return _result(entity, notes, before)
         holding._withdraw(project, ref, report.problem)
     raise Refused(f"{ref}: the review could not be sent, so nothing was changed: {report.problem}",

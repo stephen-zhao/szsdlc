@@ -33,6 +33,7 @@ from . import backend as backend_module
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable
+    from pathlib import Path
 
     from .backend import SyncReport
 
@@ -42,6 +43,7 @@ def run(session, reason: str, *, only_if_changed: bool = False,
         should_render: bool = True,
         on_render_error: Callable[[Exception], None] | None = None,
         report_unsyncable: bool = False,
+        unless_changed: Path | None = None,
         ) -> SyncReport | None:
     """Render `session`'s project, then sync its backend.
 
@@ -65,6 +67,8 @@ def run(session, reason: str, *, only_if_changed: bool = False,
         report_unsyncable: With `only_if_changed` and nothing unsent, still
             report files the backend cannot send, such as ignored ones. Set
             by the terminal path, which has no turn-end sync to say it.
+        unless_changed: A file this change was decided on. Nothing is sent when
+            somebody else has changed it meanwhile; the report says so.
 
     Returns:
         The backend's report, or None when there was nothing to do (or, with
@@ -77,7 +81,8 @@ def run(session, reason: str, *, only_if_changed: bool = False,
                 on_render_error(failure)
         return backend_module.sync_at(session.config.root, reason,
                                       only_if_changed=only_if_changed,
-                                      report_unsyncable=report_unsyncable)
+                                      report_unsyncable=report_unsyncable,
+                                      unless_changed=unless_changed)
 
 
 def render(session, *, keep_hand_edited: bool = False) -> Exception | None:

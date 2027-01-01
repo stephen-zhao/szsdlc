@@ -160,6 +160,8 @@ class GitBackend(RetiredNames):
         self.project_asset_root = project_asset_root
         #: When the current sync must be done by (time.monotonic()).
         self._deadline: float | None = None
+        #: The file that must be as it was when last taken in, for the current sync.
+        self._contested: Path | None = None
 
     @classmethod
     def from_settings(cls, found: dict[str, Setting], context: Context) -> GitBackend:
@@ -491,6 +493,24 @@ class GitBackend(RetiredNames):
             self._deadline = None
         return report
 
+    def sync_unless_changed(self, reason: str, path: Path) -> SyncReport:
+        """Sync, but not over somebody else's change to `path`; the commit stays local then."""
+        self._contested = path
+        try:
+            return self.sync(reason)
+        finally:
+            self._contested = None
+
+    def _was_changed_upstream(self, upstream: str) -> bool:
+        """Has the remote changed the contested file since this clone last had it?"""
+        if self._contested is None:
+            return False
+        clone = self.project_sdlc_store_dir.resolve()
+        path = self._contested.resolve().relative_to(clone).as_posix()
+        base = self._git("merge-base", "HEAD", upstream, timeout=LOCAL_TIMEOUT).stdout.strip()
+        return self._git("diff", "--quiet", base, upstream, "--", f":(top,literal){path}",
+                         check=False, timeout=LOCAL_TIMEOUT).returncode != 0
+
     def refresh(self) -> SyncReport:
         """Fetch, then make `origin/<branch>` the current state exactly.
 
@@ -595,6 +615,7 @@ class GitBackend(RetiredNames):
         ignored = [line for line in listed.stdout.splitlines() if line.strip()]
         if ignored:
             count = len(ignored)
+            report.only_left_out = True
             report.problem = (f"{count} path{'s' if count != 1 else ''} in the project "
                               f"{'are' if count != 1 else 'is'} ignored by the repository "
                               f"and not synced: {ignored[0]}"
@@ -641,6 +662,11 @@ class GitBackend(RetiredNames):
         behind = self._git("rev-list", "--count", f"HEAD..{upstream}", check=False)
         if (behind.stdout.strip() or "0") == "0":
             return True
+        if self._was_changed_upstream(upstream):
+            # Git might merge the two without a conflict, a different line each.
+            report.problem = "somebody else changed it meanwhile."
+            report.fix = "szsdlc refresh"
+            return False
         if self._git("rebase", "--quiet", f"origin/{branch}", check=False,
                      identity=True).returncode != 0:
             self._git("rebase", "--abort", check=False)

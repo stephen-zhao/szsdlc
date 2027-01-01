@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from ..errors import BadInput
 from ..model import relayout
 from . import _journal, _status, _views
+from . import assignee as holding
 from ._precondition import entity_for
 from ._project import Project
 from ._registry import operation
@@ -51,6 +52,11 @@ def drop(params: DropParams, project: Project) -> DropResult:
             fix=f"mark one terminal state of {entity.type.name} `abandoned: true`",
             see=f"terminal statuses: {terminal}",
         )
+    path = None
+    if holding.changes_hands(entity, status):
+        project = holding._take_in(project, entity.id.text)
+        entity = entity_for(project, params.ref, params.expect)
+        path = entity.path
     before = entity.status
     if before == status:
         raise BadInput(
@@ -78,4 +84,6 @@ def drop(params: DropParams, project: Project) -> DropResult:
     # never happened.
     _journal.append_journal(entity, _journal.dropped_line(before, status, reason))
     _views.redraw(project)
+    if path is not None:
+        holding.send_move(project, entity, path, before)
     return DropResult(entity.id.text, before, status, reason, tuple(notes))

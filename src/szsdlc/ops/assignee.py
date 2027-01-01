@@ -27,9 +27,13 @@ An assignment is only worth anything once others can see it, so `set` and
 `clear` reach the sdlc backend straight away — the one exception to a turn's
 work being recorded once, at its end. On a git backend, `set` first takes in
 everything others sent (sending what is unsent here), then decides, writes
-and sends. If somebody else's assignment lands in between, the push cannot
-rebase over it; the losing side's only unsent change is its own assignment,
-so it is replaced by the latest and the take is refused, naming the holder.
+and sends. If somebody else's change to the item lands in between, nothing is
+sent: git could merge the two, a different line each, into a state neither
+wrote. The losing side's only unsent change is its own, so it is replaced by
+the latest and the take is refused, naming the holder.
+
+A status change that decides who may hold the item goes the same way
+(`changes_hands`): `set` and `drop` take in, decide, send, and withdraw.
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ import datetime as dt
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ..config import State
@@ -316,6 +321,20 @@ def lacks_holder(entity: Entity, status: str) -> bool:
     return step.holder != "author" or not _text(entity, AUTHOR)
 
 
+def changes_hands(entity: Entity, status: str) -> bool:
+    """Would a move to `status` decide who may hold it?
+
+    That is any move into, out of or within a step with phases, and ending an
+    item that somebody holds. Between plain statuses the holder stays.
+    """
+    workflow = entity.type.workflow
+    if HOLDER not in entity.type.fields or status not in workflow.states:
+        return False
+    steps = (workflow.step_of(entity.status), workflow.step_of(status))
+    return (any(step is not None and step.phases for step in steps)
+            or workflow.is_terminal(status) and holder(entity) is not None)
+
+
 def follow_status(entity: Entity, before: str | None) -> list[str]:
     """Bring who holds it in line with a status just changed from `before`."""
     notes = clear_on_terminal(entity, before)
@@ -459,11 +478,21 @@ def _go(project: Project, entity: Entity, target: str, carrying_on: bool) -> Non
 # ---------------------------------------------------------------------------
 
 
-def _send(project: Project, reason: str):
+def _send(project: Project, reason: str, unless_changed: Path | None = None):
     """Sync now, whatever the turn; the backend's report, or None."""
     from .. import sync as sync_module
 
-    return sync_module.run(project, reason)
+    return sync_module.run(project, reason, unless_changed=unless_changed)
+
+
+def send_move(project: Project, entity: Entity, path: Path, before: str | None) -> None:
+    """Send a move that `changes_hands`; `path` is where the item was before it. Refused if it lost a race."""
+    ref, after = entity.id.text, entity.status
+    report = _send(project, f"{ref} {before} to {after}", path)
+    if report is not None and not report.exchanged:
+        _withdraw(project, ref, report.problem)
+        raise Refused(f"{ref}: {before} → {after} could not be sent, so nothing was changed: {report.problem}",
+                      fix=f"szsdlc show {ref}, then rerun if it still applies")
 
 
 def _take_in(project: Project, ref: str) -> Project:
@@ -473,8 +502,8 @@ def _take_in(project: Project, ref: str) -> Project:
     failure refuses before anything is written, so a take never rests on a
     stale view of who holds what.
     """
-    report = _send(project, f"before assigning {ref}")
-    if report is not None and not report.ok:
+    report = _send(project, f"before changing who has {ref}")
+    if report is not None and not report.exchanged:
         raise Refused(f"{ref}: cannot see what others have sent: {report.problem}",
                       fix=report.fix or "szsdlc sync")
     return Project(str(project.config.root))
@@ -586,8 +615,8 @@ def assignee_set(params: AssigneeSetParams, project: Project) -> AssigneeResult:
     entity.save()
     _views.redraw(project)
 
-    report = _send(project, f"assign {ref} to {who}")
-    if report is not None and not report.ok:
+    report = _send(project, f"assign {ref} to {who}", entity.path)
+    if report is not None and not report.exchanged:
         raise _lost_the_race(project, ref, who, params, report.problem)
     return _result(entity, hours, current, took_over, status_before)
 
@@ -634,7 +663,7 @@ def assignee_clear(params: AssigneeClearParams, project: Project) -> AssigneeRes
     _views.redraw(project)
 
     report = _send(project, f"unassign {ref}")
-    if report is not None and not report.ok:
+    if report is not None and not report.exchanged:
         raise Refused(f"assignee: {ref} was unassigned locally, but not sent: "
                       f"{report.problem}", fix=report.fix or "szsdlc sync")
     return _result(entity, hours, current)
