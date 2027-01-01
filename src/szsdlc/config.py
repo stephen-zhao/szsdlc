@@ -923,7 +923,7 @@ def _check_reviewers(name: str, spec: dict[str, Any], state_name: str) -> None:
             _fail(f"{bkey}.phases", f"{state_name} follows it, and without an active phase nobody is known to "
                   "have done the work, so they could review it.",
                   f"set {bkey}.phases to [queued, active, finished]; or, if no work is done there, "
-                  f"remove {before} and use the finished phase of the step before it")
+                  f"set its phases to [queued] and its holder to owner")
     after = [states[n] for n in state.get("to") or () if n != state_name and not states[n].get("abandoned")]
     if not any(s.get("holder") == "author" for s in after):
         _fail(f"{skey}.to", "nothing here takes the item when a reviewer asks for changes.",

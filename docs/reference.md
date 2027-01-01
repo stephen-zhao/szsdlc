@@ -346,8 +346,10 @@ other's pull requests there.
   decides again on the latest, so they still get a place if there is one.
 - **Execution comes first, and has phases.** The config is refused when no step with
   an `assignee` leads to the review, and when one that does has no `active` phase:
-  nobody would be known to have done the work. That goes for a plain status too. For
-  one that only says the work is done, use the `finished` phase of the step itself.
+  nobody would be known to have done the work. That goes for a plain status too. Give
+  one where no work is done, such as `hold` or `approved`, `phases: [queued]` and
+  `holder: owner`; for one that only says the work is done, the `finished` phase of
+  the step itself will do.
 - **Opt-in by declaration.** The type declares `reviews`, `review_commits`,
   `finished_by` and `executed_by`, as the default `work_item` and `spike` do.
 
@@ -491,7 +493,8 @@ Labels are for display. Commands, filters and files use the status.
   the step until it is, with `--force` or without.
 
 Adding `phases` to a status that items are already in renames it, so `validate`
-reports them. Move each with `set <ref> status=<step>.<phase> --force --reason ..`.
+reports them. Move each with `set <ref> status=<step>.<phase> --force --reason ..`,
+as the `Fix:` says: from a status the workflow does not know, only a forced move works.
 
 An entry without `phases` is a plain status, and nothing about it changes. The
 shipped workflows have none.

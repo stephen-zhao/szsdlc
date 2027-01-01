@@ -115,8 +115,7 @@ def set_(params: SetParams, project: Project) -> SetResult:
         if not separator:
             raise BadInput(
                 f"set: {assignment!r} is not field=value.",
-                fix=f"szsdlc set {entity.id.text} "
-                    f"status={workflow_module.suggested_next(entity)}",
+                fix=workflow_module.way_on(entity),
             )
 
         field = field.strip()
