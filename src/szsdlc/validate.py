@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from pathlib import Path
 
 from . import atomic
@@ -213,6 +214,22 @@ def unheld_items(store: EntityStore) -> list[Finding]:
                     message=f"is {entity.status} but nobody holds it",
                     fix=f"szsdlc assignee set {entity.id.text} --who <name>")
             for entity in store if wants_holder(entity) and holder(entity) is None]
+
+
+def held_in_vain(store: EntityStore) -> list[Finding]:
+    """Items with a holder where nobody has one: finished, in review, waiting for the owner, or closed."""
+    from .ops.assignee import holder, wants_holder
+
+    findings = []
+    for entity in store:
+        who, step = holder(entity), entity.type.workflow.step_of(entity.status)
+        if who is None or step is None or wants_holder(entity) or not (step.phases or entity.is_terminal):
+            continue
+        findings.append(Finding(
+            kind="held", ref=entity.id.text, level="warning",
+            message=f"is {entity.status}, where nobody holds it, but it is assigned to {who}",
+            fix=f"szsdlc assignee clear {entity.id.text} --who {shlex.quote(who)}"))
+    return findings
 
 
 def idle_reviews(store: EntityStore) -> list[Finding]:
@@ -636,6 +653,7 @@ def run(config: Config, store: EntityStore, graph: Graph,
     findings += converted_but_present(store, graph)
     findings += gate_disagreements(store)
     findings += unheld_items(store)
+    findings += held_in_vain(store)
     findings += idle_reviews(store)
     findings += progress_disagreements(store)
     findings += scheduling_findings(config, store, roadmaps)

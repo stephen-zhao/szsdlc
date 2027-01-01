@@ -187,6 +187,20 @@ def test_a_forced_move_goes_through_and_says_who_is_missing(do, project):
     assert now(project) == ("build.active", "bob", "ada")  # going back finished nothing
 
 
+def test_an_item_held_where_nobody_has_it_is_reported(do, project):
+    """Two clones of an older szsdlc could leave it so, and so can an edit by hand."""
+    take(do, "ada", "--step", "build")
+    do("set", "WI-0001", "status=build.finished")
+    assert "assigned to" not in do("validate", code=EXIT_INVALID)
+    entity = entities(project).by_text("WI-0001")
+    entity.set_field("assignee", "carol d")
+    entity.save()
+    assert ("is build.finished, where nobody holds it, but it is assigned to carol d — "
+            "szsdlc assignee clear WI-0001 --who 'carol d'") in do("validate", code=EXIT_INVALID)
+    do("assignee", "clear", "WI-0001", "--who", "carol d")
+    assert now(project)[:2] == ("build.finished", None)
+
+
 def given_long_ago(project, assignee_seen=False):
     entity = entities(project).by_text("WI-0001")
     old = dt.datetime.now(dt.UTC) - dt.timedelta(days=3)

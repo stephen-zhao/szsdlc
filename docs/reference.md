@@ -261,8 +261,14 @@ szsdlc set WI-0042 status=design.finished                     # mako is released
   `design`, gates included, and starts `build`. The holder keeps it.
 - **`queued` and `active` need a holder.** `set` refuses to enter them without one.
   A forced move goes through and says so. After one, or after a `clear`,
-  `validate` warns until someone takes the item.
+  `validate` warns until someone takes the item. It also warns of an item that is
+  held where nobody should have it.
 - **Released** on reaching `finished`, or a step that is not an assignee's.
+- **`set` and `drop` are as safe as taking it.** A move into, out of or within a step
+  with phases, or one that ends the item, first takes in what others sent, then
+  decides, and is sent at once. If somebody else changed the item in between,
+  nothing is changed and it says so. So these need the sdlc backend within reach;
+  moves between open plain statuses do not.
 - **Stale** only while `active`. An item that is queued, or waiting for a review
   or a merge, is nobody's to take over; a person can still clear it.
 - **`finished_by`** is who last finished a step, kept after they are released.

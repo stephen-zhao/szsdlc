@@ -10,6 +10,7 @@ from ..errors import BadInput
 from ..model import Entity
 from ..text import nearest
 from . import _status, _views
+from . import assignee as holding
 from .assignee import AUTHOR, FIELDS as ASSIGNEE_FIELDS, WORKERS, check_held
 from ._precondition import entity_for
 from ._project import Project
@@ -101,6 +102,13 @@ def set_(params: SetParams, project: Project) -> SetResult:
     settable = ["title", "status", *entity.type.fields]
     changes: list[Change] = []
     reason = _status.force_reason(entity, params.assignments, params.force, params.reason)
+    came_from, path = entity.status, None
+    wanted = [a.partition("=")[2] for a in params.assignments if a.partition("=")[0].strip() == "status"]
+    if any(holding.changes_hands(entity, status) for status in wanted):
+        # Decide on who holds it now, not on what this clone last saw.
+        project = holding._take_in(project, entity.id.text)
+        entity = entity_for(project, params.ref, params.expect)
+        came_from, path = entity.status, entity.path
 
     for assignment in params.assignments:
         field, separator, raw = assignment.partition("=")
@@ -144,4 +152,6 @@ def set_(params: SetParams, project: Project) -> SetResult:
 
     entity.save()
     _views.redraw(project)
+    if path is not None:
+        holding.send_move(project, entity, path, came_from)
     return SetResult(entity.id.text, tuple(changes))
