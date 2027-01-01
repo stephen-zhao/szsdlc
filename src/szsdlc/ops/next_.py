@@ -74,7 +74,10 @@ def next_(params: NextParams, project: Project) -> NextResult:
     who = _who(params.who) if params.who is not None else None
     graph = _queries.graph(project)
     every = _queries.roadmaps(project)
-    order = _queries.roadmap_order(_queries.roadmaps(project, params.roadmap), params.horizon)
+    # Read once: the order and what can be started come from the same roadmaps.
+    chosen = ({params.roadmap: every[params.roadmap]} if params.roadmap in every
+              else _queries.roadmaps(project, params.roadmap) if params.roadmap else every)
+    order = _queries.roadmap_order(chosen, params.horizon)
     parent_id = project.ids.resolve(params.parent).text if params.parent else None
     parent_relation = project.config.data["parent_relation"]
     hours = project.config.assignee_stale_after_hours
