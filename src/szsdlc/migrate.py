@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+import yaml
+
 from . import __version__, atomic, config_text
 from .errors import BadInput, MigrationUnfinished, NeedsMigrating, NewerProject, Refused, SzsdlcError
 
@@ -132,6 +134,16 @@ def needed(config: Config) -> str | None:
     return None
 
 
+def has_moved(config: Config) -> bool:
+    """Whether the project was migrated, or is being, since `config` was read."""
+    from .config import config_path_for
+
+    if (_pending(config.root) / "plan.json").is_file():
+        return True
+    own = yaml.safe_load(config_path_for(config.root).read_bytes()) or {}
+    return own.get("version", 1) != config.version
+
+
 def check_writable(config: Config) -> None:
     """Refuse a write to a project that has to be migrated first."""
     why = needed(config)
@@ -216,7 +228,9 @@ def plan(config: Config, to: int | None = None) -> Plan:
         except SzsdlcError as exc:
             raise Refused(f"migrating to format {to} gives a project that cannot be read: {exc.problem}",
                           fix="szsdlc validate, then correct what it finds") from exc
-        made.errors = [message for key, message in new.items() if key not in errors_before]
+        made.errors = [message for key, messages in new.items()
+                       if len(messages) > len(errors_before.get(key, ()))
+                       for message in messages if message not in errors_before.get(key, ())]
         made.result = _snapshot(root)
         made.after = _changes(state, made.result)
     return made
@@ -240,8 +254,11 @@ def _finish_copy(root: Path, made: Plan, state: dict[str, bytes]) -> None:
                          Graph(project.config, project.store, project.ids))
 
 
-def _errors(root: Path) -> dict[tuple[str, str], str]:
+def _errors(root: Path) -> dict[tuple[str, str], list[str]]:
     """The copy's validation errors, by kind and item.
+
+    Compared by how many there are of each: a message can name a path, and so
+    read differently afterwards although the error is the old one.
 
     Judged in the copy both before and after: it lacks the code that lies beside
     the project, so a link to that is broken in both, and is not news.
@@ -253,7 +270,11 @@ def _errors(root: Path) -> dict[tuple[str, str], str]:
     project = Project(_load(root))
     found = validate_module.run(project.config, project.store,
                                 Graph(project.config, project.store, project.ids))
-    return {(f.kind, f.ref): f"{f.ref}  {f.message}" for f in found if f.is_error and f.kind != FINDING}
+    errors: dict[tuple[str, str], list[str]] = {}
+    for finding in found:
+        if finding.is_error and finding.kind != FINDING:
+            errors.setdefault((finding.kind, finding.ref), []).append(f"{finding.ref}  {finding.message}")
+    return errors
 
 
 def _load(root: Path) -> Config:
@@ -301,15 +322,30 @@ def _own_files(config: Config) -> Iterator[Path]:
         yield from (path for _, path in ids.scan(entity_type) if path.parent == directory)
 
 
-def _copy(config: Config, to: Path) -> None:
+def _project_files(config: Config) -> dict[str, Path]:
+    """Every file of the project, by its path in it.
+
+    Raises:
+        Refused: one of its folders is a link out of it. Left out, its items
+            would stay in the old format without a word.
+    """
     root = config.root.resolve()
+    found = {}
     for source in _own_files(config):
         if source.resolve() == root:
             continue  # a folder setting of `.`: its files are named one by one above
-        for path in _files(source, root):
-            target = to / path.relative_to(root)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, target)
+        if source.name != ".gitattributes" and atomic.is_outside(source, root):
+            raise Refused(f"{os.path.realpath(source)} is out of the project, so it cannot be migrated with it.",
+                          fix=f"replace the link to it with the folder itself, in {root}")
+        found.update((path.relative_to(root).as_posix(), path) for path in _files(source, root))
+    return found
+
+
+def _copy(config: Config, to: Path) -> None:
+    for name, path in _project_files(config).items():
+        target = to / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
 
 
 def _files(path: Path, root: Path) -> Iterator[Path]:
@@ -366,18 +402,27 @@ def check_finished(root: Path) -> None:
 
 
 def apply(config: Config, made: Plan) -> None:
-    """Write what `made` holds. The caller holds the store's lock."""
+    """Write what `made` holds. The caller holds the store's lock.
+
+    Raises:
+        Refused: the project is not as it was planned on, or something is where
+            a new file goes. Nothing is written then.
+    """
     root = config.root.resolve()
     writes = [path for path, data in made.result.items() if made.before.get(path) != data]
     removes = sorted(made.before.keys() - made.result.keys())
     for path in (*writes, *removes):
-        target = root / path
-        atomic.check_inside(target, root)
-        now = target.read_bytes() if target.is_file() else None
-        if now != made.before.get(path):
-            raise Refused(f"{path} changed while the migration was being worked out."
-                          if path in made.before else f"{path} is in the way of a file the migration adds.",
-                          fix="szsdlc migrate --apply" if path in made.before else f"move {path} away")
+        atomic.check_inside(root / path, root)
+    now = {path: source.read_bytes() for path, source in _project_files(config).items()}
+    for path in sorted(now.keys() | made.before.keys()):
+        if now.get(path) != made.before.get(path):
+            raise Refused(f"{path} changed while the migration was being worked out.",
+                          fix="szsdlc migrate --apply")
+    old = {path: _digest(made.before[path]) for path in (*writes, *removes) if path in made.before}
+    for path in writes:
+        found = _in_the_way(root, path, {old.get(path)}, removes)
+        if found:
+            raise Refused(f"{found} is in the way of a file the migration adds.", fix=f"move {found} away")
 
     pending = _pending(root)
     staged = pending.with_name(pending.name + ".new")
@@ -385,7 +430,8 @@ def apply(config: Config, made: Plan) -> None:
     staged.mkdir(parents=True)
     for number, path in enumerate(writes):
         atomic.write(staged / str(number), made.result[path], root=None)
-    record = {"root": str(root), "start": made.start, "to": made.to, "write": writes, "remove": removes}
+    record = {"root": str(root), "start": made.start, "to": made.to, "write": writes, "remove": removes,
+              "old": old}
     atomic.write(staged / "plan.json", json.dumps(record, indent=2).encode("utf-8"), root=None)
     shutil.rmtree(pending, ignore_errors=True)  # without a plan.json, or this would not have loaded
     os.replace(staged, pending)
@@ -397,6 +443,10 @@ def finish(root: Path) -> tuple[int, int] | None:
 
     Returns:
         The formats it led from and to, or None when nothing was waiting.
+
+    Raises:
+        Refused: a file is neither what the migration started from nor what it
+            writes, so somebody edited it since. It is not written over.
     """
     root = root.resolve()
     pending = _pending(root)
@@ -404,19 +454,75 @@ def finish(root: Path) -> tuple[int, int] | None:
         record = json.loads((pending / "plan.json").read_bytes())
     except FileNotFoundError:
         return None
-    for number, path in enumerate(record["write"]):
-        atomic.write(root / path, (pending / str(number)).read_bytes(), root=root)
-    for path in record["remove"]:
+    old, removes = record["old"], record["remove"]
+    results = [(path, pending / str(number)) for number, path in enumerate(record["write"])]
+
+    def check_write(path: str, data: bytes) -> None:
+        _check_unedited(_in_the_way(root, path, {old.get(path), _digest(data)}, removes))
+
+    def check_remove(path: str) -> None:
         target = root / path
         atomic.check_inside(target, root)
-        target.unlink(missing_ok=True)
-        _remove_empty(target.parent, root)
+        _check_unedited(path if target.is_file() and _digest(target.read_bytes()) != old[path] else None)
+
+    for path, result in results:
+        check_write(path, result.read_bytes())
+    for path in removes:
+        check_remove(path)
+    # Removed first: a file may give way to a folder of its name, or a folder to a file.
+    for path in removes:
+        check_remove(path)
+        target = root / path
+        if target.is_file():
+            target.unlink()
+            _remove_empty(target.parent, root)
+    for path, result in results:
+        data = result.read_bytes()
+        check_write(path, data)
+        _remove_folders(root / path)
+        atomic.write(root / path, data, root=root)
     # In one move, so that what is left of it can never be taken for a plan.
     done = pending.with_name(pending.name + ".done")
     shutil.rmtree(done, ignore_errors=True)
     os.replace(pending, done)
     shutil.rmtree(done, ignore_errors=True)
     return record["start"], record["to"]
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _check_unedited(path: str | None) -> None:
+    if path is not None:
+        raise Refused(f"{path} changed after the migration was cut short, and finishing it would lose that.",
+                      fix=f"move {path} away, then szsdlc migrate --apply")
+
+
+def _in_the_way(root: Path, path: str, expected: set[str | None], removes: list[str]) -> str | None:
+    """What stands where the file `path` is to be written, unless it is `expected` or will be removed."""
+    target = root / path
+    for parent in target.parents:
+        if parent == root:
+            break
+        if os.path.lexists(parent) and not parent.is_dir():
+            name = parent.relative_to(root).as_posix()
+            return None if name in removes else name
+    if target.is_dir() and not atomic.is_link(target):
+        inside = (found.relative_to(root).as_posix() for found in target.rglob("*")
+                  if atomic.is_link(found) or not found.is_dir())
+        return next((name for name in inside if name not in removes), None)
+    if not os.path.lexists(target):
+        return None
+    return None if target.is_file() and _digest(target.read_bytes()) in expected else path
+
+
+def _remove_folders(path: Path) -> None:
+    """Remove `path` if it is a folder with nothing but folders in it."""
+    if path.is_dir() and not atomic.is_link(path):
+        for child in path.iterdir():
+            _remove_folders(child)
+        path.rmdir()
 
 
 def _remove_empty(directory: Path, root: Path) -> None:

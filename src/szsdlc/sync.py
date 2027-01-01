@@ -107,6 +107,8 @@ def render(session, *, keep_hand_edited: bool = False) -> Exception | None:
         return None
     try:
         with backend_module.store_lock(session.config.root):
+            if migrate.has_moved(session.config):
+                return None  # the migration drew them, and `session` would draw its old format
             session.forget()
             graph = Graph(session.config, session.store, session.ids)
             render_module.render(session.config, session.store, graph,

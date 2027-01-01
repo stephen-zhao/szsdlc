@@ -540,7 +540,7 @@ can conflict with the migration, and then has to be merged by hand.
 | The project is | Reading | Changing it |
 |---|---|---|
 | **behind:** in an older format | works | refused, with `szsdlc migrate` as the fix. `validate`, `context` and the session start say so too. `sync` and `refresh` still work, and draw no views |
-| **ahead:** in a newer format | refused, naming the szsdlc it needs | refused |
+| **ahead:** in a newer format | refused, naming the szsdlc it needs | refused. `refresh` still works, in case the others have gone back |
 
 So once one person has migrated, everyone needs that szsdlc: the command, and the
 one the plugin's hooks run.
@@ -549,12 +549,14 @@ one the plugin's hooks run.
 and your unsent edits stay a change of their own. Then every step runs on a copy
 of the project's files, without the code they may lie beside. What differs is
 written back and synced. Items that changed get a journal line. Nothing is written
-while a step has an open question, or when `validate` would find an error that is
-not there now.
+while a step has an open question, when `validate` would find an error that is
+not there now, when a file changed meanwhile, or when a folder of the project is a
+link out of it.
 
 **Interrupted,** it is finished by running `szsdlc migrate --apply` again. Until
 then every command refuses, and no hook syncs, because the files are of two
-formats.
+formats. A file edited in between is not written over: it is named, to be moved
+away first.
 
 **Going back:** `szsdlc migrate --to <format>` previews it, and `--apply` does it.
 This szsdlc then refuses to write to the project; the older one you go back for

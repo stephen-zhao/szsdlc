@@ -334,6 +334,96 @@ def test_an_edit_made_while_it_was_planned_is_not_overwritten(old, steps):
     assert roadmap.read_text().endswith("# mine\n") and config_module.load(old).version == 1
 
 
+def test_a_file_added_while_it_was_planned_is_not_left_behind(old, steps):
+    """The folder it was added to moves, so it would be left in the old one."""
+    runs = []
+
+    def up(root):
+        runs.append(root)
+        if len(runs) == 2:  # the plan that is applied, made after the sync
+            next((old / "work-items").glob("WI-0001*")).joinpath("findings.md").write_text("mine\n")
+        return THREE.up(root)
+    steps(TWO, dataclasses.replace(THREE, up=up))
+    with pytest.raises(Refused, match="findings.md changed while"):
+        ops.call("migrate", {"apply": True}, str(old))
+    assert config_module.load(old).version == 1
+
+
+@pytest.mark.parametrize("make", [lambda path: (path / "deeper").mkdir(parents=True) or (path / "deeper" / "x").write_text("x"),
+                                  lambda path: path.parent.write_text("a file\n")])
+def test_something_in_the_way_is_refused_before_anything_is_written(old, steps, make):
+    """Written over half way, it would leave a migration that can never be finished."""
+    def up(root):
+        (root / "new").mkdir()
+        (root / "new" / "file.yml").write_text("x\n")
+        return TWO.up(root)
+
+    runs = []
+
+    def in_the_way(root):
+        runs.append(root)
+        if len(runs) == 2:  # planned once to see what there is to do, and again after the sync
+            make(old / "new" / "file.yml")
+        return up(root)
+    steps(dataclasses.replace(TWO, up=in_the_way))
+    with pytest.raises(Refused, match="^new.* in the way"):
+        ops.call("migrate", {"apply": True}, str(old))
+    assert config_module.load(old).version == 1
+
+
+def test_a_file_can_become_a_folder_of_its_name_and_back(old, steps):
+    """`list` is a file in format 1, and a folder in format 2."""
+    (old / "roadmaps" / "list").write_text("x\n")
+
+    def up(root):
+        (root / "roadmaps" / "list").unlink()
+        (root / "roadmaps" / "list").mkdir()
+        (root / "roadmaps" / "list" / "one").write_text("x\n")
+
+    def down(root):
+        shutil.rmtree(root / "roadmaps" / "list")
+        (root / "roadmaps" / "list").write_text("x\n")
+    steps(dataclasses.replace(TWO, up=up, down=down))
+    ops.call("migrate", {"apply": True}, str(old))
+    assert (old / "roadmaps" / "list" / "one").read_text() == "x\n"
+    ops.call("migrate", {"apply": True, "to": 1}, str(old))
+    assert (old / "roadmaps" / "list").read_text() == "x\n"
+
+
+def test_a_second_error_of_one_item_is_new_too(old, steps):
+    item = next((old / "work-items").glob("WI-0002*"))
+    item = item / "entity.md" if item.is_dir() else item
+    item.write_text(item.read_text().replace("status: idea", "status: idea\nodd: 1"))
+
+    def up(root):
+        copy = root / item.relative_to(old)
+        copy.write_text(copy.read_text().replace("odd: 1", "odd: 1\nrelations: 5"))
+        return TWO.up(root)
+    steps(TWO)
+    assert not ops.call("migrate", {}, str(old)).errors
+    steps(dataclasses.replace(TWO, up=up))
+    assert ops.call("migrate", {}, str(old)).errors
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege on Windows")
+def test_a_folder_that_is_a_link_out_of_the_project_is_refused(old, steps, tmp_path):
+    (old / "work-items").rename(tmp_path / "elsewhere")
+    (old / "work-items").symlink_to(tmp_path / "elsewhere")
+    steps(TWO)
+    with pytest.raises(Refused, match="elsewhere is out of the project"):
+        ops.call("migrate", {}, str(old))
+
+
+def test_a_hook_that_loaded_the_project_before_does_not_draw_it_as_it_was(old, steps):
+    from szsdlc import sync as sync_module
+    steps(TWO, THREE)
+    ops.call("migrate", {"apply": True}, str(old))
+    early = ops.Project(str(old))
+    ops.call("migrate", {"apply": True, "to": 1}, str(old))
+    before = files(old)
+    assert sync_module.render(early) is None and files(old) == before
+
+
 # -- cut short -------------------------------------------------------------
 
 
@@ -391,6 +481,33 @@ def test_killed_before_the_result_is_whole_nothing_has_happened(old, steps, monk
         ops.call("migrate", {"apply": True}, str(old))
     monkeypatch.setattr(os, "replace", replace)
     assert files(old) == before and ops.call("migrate", {"apply": True}, str(old)).applied
+
+
+def test_an_edit_made_after_it_was_cut_short_is_not_overwritten(old, steps, stop_after):
+    steps(TWO)
+    restore = stop_after(0)
+    with pytest.raises(Killed):
+        ops.call("migrate", {"apply": True}, str(old))
+    restore()
+    roadmap = old / "roadmaps" / "roadmap.yml"
+    roadmap.write_text(roadmap.read_text() + "# mine\n")
+    before = files(old)
+    with pytest.raises(Refused, match="roadmap.yml") as refused:
+        ops.call("migrate", {"apply": True}, str(old))
+    assert "move" in refused.value.fix and files(old) == before
+    roadmap.unlink()  # moved away
+    assert ops.call("migrate", {"apply": True}, str(old)).resumed
+    assert "backlog:" in roadmap.read_text()
+
+
+def test_refresh_does_not_replace_a_project_that_is_half_migrated(old, steps, stop_after):
+    steps(TWO)
+    restore = stop_after(1)
+    with pytest.raises(Killed):
+        ops.call("migrate", {"apply": True}, str(old))
+    restore()
+    with pytest.raises(MigrationUnfinished):
+        ops.call("refresh", {"force": True}, str(old))
 
 
 # -- the hooks -------------------------------------------------------------

@@ -96,3 +96,32 @@ def test_refresh_takes_the_latest_of_a_project_that_is_behind(kept, bare, tmp_pa
     board = (kept / "views" / "board.md").read_bytes()
     assert run("refresh") == 0
     assert (kept / "note.txt").is_file() and (kept / "views" / "board.md").read_bytes() == board
+
+
+def test_a_migration_that_was_written_and_not_sent_is_sent_by_the_next_run(kept, bare, monkeypatch, capsys):
+    """Killed between the last file and the sync: nothing is left to migrate, but it is unsent."""
+    sync_at, calls = backend.sync_at, []
+
+    def killed(start, reason, **options):
+        calls.append(reason)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return sync_at(start, reason, **options)
+    monkeypatch.setattr(backend, "sync_at", killed)
+    assert run("migrate", "--apply") == 130
+    assert "later" in on_remote(bare, "roadmaps/roadmap.yml")
+    assert run("migrate", "--apply") == 0
+    assert "backlog:" in on_remote(bare, "roadmaps/roadmap.yml")
+
+
+def test_refresh_gets_back_a_project_that_others_took_to_an_older_format(kept, bare, tmp_path, monkeypatch, capsys):
+    """Why a project too new to read can still be refreshed: it is one way out."""
+    assert run("migrate", "--apply") == 0
+    monkeypatch.setattr(migrate, "STEPS", ())
+    assert run("context") == 5
+
+    def back(other):
+        TWO.down(other)
+        migrate._set_number(other, 1)
+    push_from_other(bare, tmp_path, back, "back")
+    assert run("refresh") == 0 and run("context") == 0

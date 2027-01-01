@@ -78,13 +78,15 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
         if not params.apply:
             raise
         start, to = core.finish(root) or (0, 0)
-        return MigrateResult(start, to, applied=True, resumed=True, problem=_send(root, to))
+        return MigrateResult(start, to, applied=True, resumed=True, problem=_send(root, f"migrate to format {to}"))
 
     plan = core.plan(config_module.load(where), params.to)
-    if plan.is_empty or not params.apply:
+    if not params.apply:
         return _result(plan)
+    if plan.is_empty:  # a run stopped before its last sync leaves only that to do
+        return _result(plan, problem=_send(root, "after migrating"))
 
-    problem = _send(root, None)
+    problem = _send(root, "before migrating")
     if problem:
         raise Refused(f"migrate: what is not sent yet has to be sent first. {problem}", fix="szsdlc sync")
     config = config_module.load(where)  # what arrived may have changed anything
@@ -100,14 +102,13 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
                       f"error{'s' if len(plan.errors) != 1 else ''}, so nothing was written. {plan.errors[0]}",
                       fix="szsdlc migrate")
     core.apply(config, plan)
-    return _result(plan, applied=True, problem=_send(root, plan.to))
+    return _result(plan, applied=True, problem=_send(root, f"migrate to format {plan.to}"))
 
 
-def _send(root, to: int | None) -> str | None:
+def _send(root, reason: str) -> str | None:
     """Sync without drawing. Returns why something is still unsent, if it is."""
     from .. import backend as backend_module
 
-    reason = "before migrating" if to is None else f"migrate to format {to}"
     try:
         report = backend_module.sync_at(root, reason)
     except OSError as exc:
