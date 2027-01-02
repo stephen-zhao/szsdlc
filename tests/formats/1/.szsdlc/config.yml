@@ -1,0 +1,75 @@
+# A project in format 1, for the tests of the migration steps.
+project:
+  name: bakery   # shown in the views
+
+paths:
+  standards: rules
+
+entity_types:
+  spike: {persistent: true}    # what was found stays true
+  work_item:
+    fields:
+      shop:
+        type: text
+        required: false
+    workflow:
+      states:
+        planned: null
+        executing: null
+        designed:
+          to: [bake]
+        planning:
+          to: [bake, dropped]
+        bake:                 # a step with phases
+          phases: [queued, active, finished]
+          to: [review, dropped]
+          labels: {active: baking}
+        review:
+          phases: [queued, active]
+          to: [rework, done, dropped]
+          holder: reviewers
+          approvals: 2
+          max_reviewers: 3
+        rework:
+          phases: [queued, active]
+          to: [review, dropped]
+          holder: author
+  recipe:
+    prefix: RCP
+    title: Recipe
+    dir: recipes
+    layout: section
+    schedulable: true
+    fields:
+      opened: {type: date, required: true}
+    workflow:
+      initial: draft
+      states:
+        draft: {to: [ready]}
+        ready: {terminal: true}
+
+relations:
+  baked_from:
+    source_types: [work_item]
+    target_types: [recipe]
+    inverse: bakes
+    cardinality: many
+
+roadmaps:
+  roadmap:
+    horizons: [now, next, later]
+    requires_scheduling:
+      work_item: ready
+  market:
+    title: Market stall
+    horizons:
+      - this-week
+      # After the holidays.
+      - someday
+
+records:
+  prices:
+    data: data/prices.yml
+    schema: data/prices.schema.json
+    template: prices.md.j2
+    output: prices.md

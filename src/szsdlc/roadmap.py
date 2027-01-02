@@ -462,7 +462,7 @@ def scheduling_findings(config: Config, store: EntityStore,
                 ref=roadmap.name,
                 message=(f"{horizon!r} is not a configured horizon; "
                          f"{len(entries)} entries are stranded there."),
-                fix=f"add {horizon} to roadmaps.{roadmap.name}.horizons in .szsdlc/config.yml",
+                fix="szsdlc migrate",
             ))
 
         for repeated in roadmap.repeated():

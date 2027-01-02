@@ -6,7 +6,8 @@ one can be read, and every write is refused until `szsdlc migrate` has run; one
 in a newer format is refused altogether, since its config may hold what this
 version cannot understand.
 
-A :class:`Step` leads from one format to the next, and back. Steps work on a
+A :class:`Step` leads from one format to the next, and back; they are in
+`migrations`, one module each. Steps work on a
 copy of the project's files, and what then differs from the project is the
 plan: shown by a preview, and written by `--apply`. So a preview cannot
 promise something else than what is done, and a step that fails has changed
@@ -27,7 +28,7 @@ import os
 import shutil
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -37,7 +38,9 @@ import jinja2.meta
 import yaml
 
 from . import __version__, atomic, config_text
-from .errors import BadInput, MigrationUnfinished, NeedsMigrating, NewerProject, Refused, SzsdlcError
+from .errors import BadInput, InternalError, MigrationUnfinished, NeedsMigrating, NewerProject, Refused, SzsdlcError
+from .migrations import STEPS, Ask, Question, Unanswered
+from .text import one_line
 
 if TYPE_CHECKING:  # pragma: no cover
     from .config import Config
@@ -46,45 +49,6 @@ if TYPE_CHECKING:  # pragma: no cover
 FINDING = "needs-migrating"
 
 UPGRADE = "uv tool upgrade zhaostephen-szsdlc"
-
-
-@dataclass(frozen=True)
-class Question:
-    """Something a step cannot decide. While one is open, nothing is applied."""
-
-    id: str
-    text: str
-
-
-def _unchanged(config: dict[str, Any]) -> dict[str, Any]:
-    return config
-
-
-@dataclass(frozen=True)
-class Step:
-    """From the format before `format` to it, and back.
-
-    `up` and `down` get the root of a copy of the project and change the files
-    in it. They use none of szsdlc's operations: those follow the newest format,
-    and will have moved on by the time an old step runs. They need not set the
-    format number, and may return the questions they have.
-
-    `read` is how a project still in the format before is read: it gets that
-    project's own config, before the defaults are merged in, and returns it as
-    this format says the same. It also pins any default this format changes.
-    """
-
-    format: int
-    #: The first szsdlc that knows this format.
-    szsdlc: str
-    title: str
-    up: Callable[[Path], Iterable[Question] | None]
-    down: Callable[[Path], Iterable[Question] | None]
-    read: Callable[[dict[str, Any]], dict[str, Any]] = _unchanged
-
-
-#: Every step, in order: the first leads to format 2. Never changed once released.
-STEPS: tuple[Step, ...] = ()
 
 
 def current() -> int:
@@ -142,6 +106,11 @@ def needed(config: Config) -> str | None:
     if config.version < current():
         return (f"this project is in format {config.version}, and szsdlc {__version__} "
                 f"writes only format {current()}.")
+    from . import conform
+
+    if not conform.fits(config):
+        misfit = next(conform.misfits(config))
+        return f"the project's files do not fit its config any more: {misfit.title}."
     return None
 
 
@@ -159,7 +128,8 @@ def check_writable(config: Config) -> None:
     """Refuse a write to a project that has to be migrated first."""
     why = needed(config)
     if why:
-        raise NeedsMigrating(why, fix="szsdlc migrate")
+        raise NeedsMigrating(why, fix="szsdlc migrate", see=(
+            "putting .szsdlc/config.yml back as it was works too" if config.version == current() else None))
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +153,10 @@ class StepPlan:
     #: The format the project is in after it.
     to: int
     changes: tuple[Change, ...]
+    #: What it does to which item, where the files do not show it at a glance.
+    notes: tuple[str, ...] = ()
+    #: `format` for one of the steps between formats, `config` for bringing the files in line.
+    kind: str = "format"
 
 
 @dataclass
@@ -199,23 +173,56 @@ class Plan:
     questions: list[Question] = field(default_factory=list)
     #: What `validate` would report as errors, and does not now.
     errors: list[str] = field(default_factory=list)
+    #: What was done to which item, for its journal.
+    notes: dict[str, list[str]] = field(default_factory=dict)
+    #: Who gave the answers, for the journals and the history.
+    who: str | None = None
+    #: Every question, with its answer.
+    answered: dict[str, str] = field(default_factory=dict)
+    #: What the steps between formats asked, with the answers.
+    decided: dict[str, str] = field(default_factory=dict)
+    #: The items that an answer about the config was for.
+    chosen: set[str] = field(default_factory=set)
     before: dict[str, bytes] = field(default_factory=dict, repr=False)
     result: dict[str, bytes] = field(default_factory=dict, repr=False)
 
     @property
     def is_empty(self) -> bool:
-        return self.start == self.to
+        return self.start == self.to and not self.steps and not self.questions
+
+    @property
+    def message(self) -> str:
+        """For the history, where it is the one place that names every decision.
+
+        An item that an answer deletes has no journal any more, and not every
+        type has one.
+        """
+        subject = f"migrate to format {self.to}" if self.to != self.start else "migrate after a change of the config"
+        if not self.answered:
+            return subject
+        return "\n".join([subject, "", f"Decided by {one_line(self.who or 'nobody named')}:",
+                          *(one_line(f"- {id_} = {answer}") for id_, answer in self.answered.items())])
 
 
-def plan(config: Config, to: int | None = None) -> Plan:
-    """Run the steps from this project's format to `to`, on a copy."""
+def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | None = None,
+         who: str | None = None) -> Plan:
+    """Run the steps from this project's format to `to`, on a copy, and bring it in line with its config.
+
+    That needs today's format, the one this szsdlc knows: it comes after the
+    last step up, and before the first step down.
+    """
+    from . import conform
+
     command = "szsdlc migrate" + ("" if to is None else f" --to {to}")
     to = current() if to is None else to
     if not 1 <= to <= current():
         raise BadInput(f"--to {to}: szsdlc {__version__} knows formats 1 to {current()}.",
                        fix=f"szsdlc migrate --to {current()}")
-    made = Plan(config.version, to, command)
-    if made.is_empty:
+    made = Plan(config.version, to, command, who=who)
+    answers = answers or {}
+    ask = Ask(answers)
+    if made.is_empty and next(conform.misfits(config), None) is None:
+        _check_asked(made, answers, set())
         return made
 
     with tempfile.TemporaryDirectory(prefix="szsdlc-migrate-") as folder:
@@ -225,29 +232,108 @@ def plan(config: Config, to: int | None = None) -> Plan:
         errors_before = _errors(root)
 
         up = to > config.version
+        in_line = conform.remembered(config) == config.own
+        if config.version == current():
+            state = _bring_in_line(root, made, state, ask)
+            if made.questions:
+                return made
+            in_line = True
         for step in STEPS if up else reversed(STEPS):
             if not min(config.version, to) < step.format <= max(config.version, to):
                 continue
             number = step.format if up else step.format - 1
-            made.questions = list((step.up if up else step.down)(root) or ())
-            if made.questions:  # what comes after it would be a guess
+            asked = set(ask.asked)
+            try:
+                (step.up if up else step.down)(root, ask)
+            except Unanswered as exc:  # what comes after it would be a guess
+                made.questions = exc.questions
                 return made
+            decided = {id_: answer for id_, answer in ask.asked.items() if id_ not in asked}
+            made.decided.update(decided)
             _set_number(root, number)
             state, earlier = _snapshot(root), state
-            made.steps.append(StepPlan(step.title, number, _changes(earlier, state)))
+            made.steps.append(StepPlan(step.title, number, _changes(earlier, state),
+                                       tuple(f"{id_} = {answer}" for id_, answer in decided.items())))
 
+        if up and to == current():
+            try:
+                _load(root)
+            except SzsdlcError as exc:
+                raise _unreadable(to, exc) from exc
+            state = _bring_in_line(root, made, state, ask)
+            if made.questions:
+                return made
+            in_line = True
+        _check_asked(made, answers, ask.asked.keys())
+        # Another answer can make an earlier question pointless, and then it has none.
+        made.answered = {id_: answers[id_] for id_ in ask.asked if id_ in answers}
         try:
+            if in_line:
+                conform.remember(_load(root))
             _finish_copy(root, made, state)
             new = _errors(root)
         except SzsdlcError as exc:
-            raise Refused(f"migrating to format {to} gives a project that cannot be read: {exc.problem}",
-                          fix="szsdlc validate, then correct what it finds") from exc
+            raise _unreadable(to, exc) from exc
         made.errors = [message for key, messages in new.items()
                        if len(messages) > len(errors_before.get(key, ()))
                        for message in messages if message not in errors_before.get(key, ())]
         made.result = _snapshot(root)
         made.after = _changes(state, made.result)
     return made
+
+
+def _unreadable(to: int, exc: SzsdlcError) -> Refused:
+    return Refused(f"migrating to format {to} gives a project that cannot be read: {exc.problem}",
+                   fix="szsdlc validate, then correct what it finds")
+
+
+def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes], ask: Ask) -> dict[str, bytes]:
+    """Put right, in the copy, what does not fit the config. Questions without an answer end up in `made`.
+
+    One thing at a time, and then it looks again: what is changed can be what
+    the next thing is about, and can bring up a question of its own.
+    """
+    from . import conform
+
+    config = _load(root)
+    had, gone = conform.read(conform.earlier(config) or config), set()
+    while True:
+        open_questions: dict[str, Question] = {}
+        for misfit in conform.misfits(_load(root)):
+            wanted = conform.open_questions(misfit, ask)
+            if not wanted:
+                break
+            open_questions.update((question.id, question) for question in wanted)
+        else:
+            made.questions = list(open_questions.values())
+            if not made.questions:
+                lost = sorted(had - gone - conform.read(_load(root)))
+                if lost:
+                    raise InternalError(f"after the changes {', '.join(lost)} would not be read any more")
+            return state
+        changes = conform.Changes(ask.answers, conform.earlier(_load(root)))
+        try:
+            misfit.run(changes)
+        except SzsdlcError as exc:  # says where in the project, not where in the copy
+            exc.problem = exc.problem.replace(f"{root}{os.sep}", "")
+            exc.fix = exc.fix.replace(f"{root}{os.sep}", "") if exc.fix else None
+            raise
+        state, earlier = _snapshot(root), state
+        if state == earlier:
+            raise InternalError(f"bringing the project in line did nothing about: {misfit.title}")
+        notes = tuple(f"{ref}: {line}" for ref, lines in changes.notes.items() for line in lines)
+        gone |= changes.gone
+        made.steps.append(StepPlan(misfit.title, current(), _changes(earlier, state), notes, "config"))
+        for ref, lines in changes.notes.items():
+            made.notes.setdefault(ref, []).extend(lines)
+        if misfit.questions:
+            made.chosen.update(changes.notes)
+
+
+def _check_asked(made: Plan, answers: Mapping[str, str], asked: Set[str]) -> None:
+    unknown = sorted(answers.keys() - asked)
+    if unknown:
+        raise BadInput(f"migrate: {unknown[0]} is not a question of this migration.", fix=made.command)
 
 
 def _finish_copy(root: Path, made: Plan, state: dict[str, bytes]) -> None:
@@ -258,11 +344,17 @@ def _finish_copy(root: Path, made: Plan, state: dict[str, bytes]) -> None:
     from .ops._project import Project
 
     project = Project(_load(root))
+    by = f", decided by {made.who}" if made.who else ""
     changed = [root / change.path for change in _changes(made.before, state)]
     for entity in project.store:
         home = entity.home
-        if home is not None and any(path.is_relative_to(home) for path in changed):
-            append_journal(entity, f"Migrated from format {made.start} to {made.to}.")
+        if made.start != made.to and home is not None and any(path.is_relative_to(home) for path in changed):
+            decided = "; ".join(one_line(f"{id_} = {answer}") for id_, answer in made.decided.items())
+            append_journal(entity, f"Migrated from format {made.start} to {made.to}"
+                           + (f", with {decided}{by}." if decided else "."))
+        if entity.id.text in made.notes:
+            append_journal(entity, f"After a change of the config: {'; '.join(made.notes[entity.id.text])}"
+                           f"{by if entity.id.text in made.chosen else ''}.")
     project.forget()
     render_module.render(project.config, project.store,
                          Graph(project.config, project.store, project.ids))
@@ -342,7 +434,12 @@ def _own_files(config: Config) -> Iterator[Path]:
 
 
 def _templates(config: Config) -> Iterator[Path]:
-    """The project's own templates when they lie at its root: those that are drawn, and what they include."""
+    """The project's own templates when they lie at its root: those that are drawn, and what they include.
+
+    Raises:
+        Refused: one of them works out the name of another while it is drawn,
+            so which files are templates cannot be told.
+    """
     names = [spec.template for spec in (*config.views.values(), *config.records.values())]
     environment = jinja2.Environment(loader=jinja2.ChoiceLoader([
         jinja2.FileSystemLoader(config.templates_dir), jinja2.PackageLoader("szsdlc")]))
@@ -353,9 +450,16 @@ def _templates(config: Config) -> Iterator[Path]:
             continue
         seen.add(name)
         yield config.templates_dir / name
-        with contextlib.suppress(jinja2.TemplateError, UnicodeDecodeError):  # drawing it says what is wrong
+        try:
             source, _, _ = environment.loader.get_source(environment, name)
-            names += filter(None, jinja2.meta.find_referenced_templates(environment.parse(source)))
+            named = list(jinja2.meta.find_referenced_templates(environment.parse(source)))
+        except (jinja2.TemplateError, UnicodeDecodeError):
+            continue  # drawing it says what is wrong
+        if None in named:
+            raise Refused(f"template {name} works out the name of another one while it is drawn. Beside everything "
+                          "else at the project's root, that one cannot be told from the code.",
+                          fix="move the templates to a folder of their own, and name it in paths.templates")
+        names += named
 
 
 def _linked_folder(config: Config) -> Path | None:
@@ -383,13 +487,18 @@ def _project_files(config: Config) -> dict[str, Path]:
         Refused: one of its folders is a link, or something of it is outside.
             Left out, its items would stay in the old format without a word.
     """
+    from . import conform
+
     root = config.root.resolve()
     link = _linked_folder(config)
     if link is not None:
         raise Refused(f"{link} is a link to {os.path.realpath(link)}, so it cannot be migrated with the project.",
                       fix=f"replace {link} with the folder itself")
+    # Items of a type that is gone, or whose folder has another name now, are
+    # where the earlier config says.
+    old = conform.earlier(config)
     found = {}
-    for source in _own_files(config):
+    for source in (*_own_files(config), *(_own_files(old) if old is not None else ())):
         if source.resolve() == root:
             continue  # a folder setting of `.`: its files are named one by one above
         if source.name != ".gitattributes" and atomic.is_outside(source, root):
@@ -498,7 +607,7 @@ def apply(config: Config, made: Plan) -> None:
     for number, path in enumerate(writes):
         atomic.write(staged / str(number), made.result[path], root=None)
     record = {"root": str(root), "start": made.start, "to": made.to, "write": writes, "remove": removes,
-              "unlink": links, "old": old}
+              "unlink": links, "old": old, "message": made.message}
     atomic.write(staged / "plan.json", json.dumps(record, indent=2).encode("utf-8"), root=None)
     shutil.rmtree(pending, ignore_errors=True)  # without a plan.json, or this would not have loaded
     os.replace(staged, pending)
@@ -523,11 +632,12 @@ def _removals(root: Path, made: Plan) -> tuple[list[str], list[str]]:
     return files, sorted(links)
 
 
-def finish(root: Path) -> tuple[int, int] | None:
+def finish(root: Path) -> tuple[int, int, str] | None:
     """Replace the project's files with a result that is waiting, and forget it.
 
     Returns:
-        The formats it led from and to, or None when nothing was waiting.
+        The formats it led from and to, and its message for the history; or
+        None when nothing was waiting.
 
     Raises:
         Refused: a file is neither what the migration started from nor what it
@@ -578,7 +688,7 @@ def finish(root: Path) -> tuple[int, int] | None:
     shutil.rmtree(done, ignore_errors=True)
     os.replace(pending, done)
     shutil.rmtree(done, ignore_errors=True)
-    return record["start"], record["to"]
+    return record["start"], record["to"], record.get("message") or f"migrate to format {record['to']}"
 
 
 def _digest(data: bytes) -> str:

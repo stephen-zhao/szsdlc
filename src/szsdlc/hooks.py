@@ -342,6 +342,10 @@ def pre_edit(payload: dict[str, Any], cwd: str | None = None) -> int:
 
 def _source_hint(session, path: Path) -> str:
     """Which view or record produces this file — named, not guessed."""
+    from . import conform
+
+    if path.name == conform.FILENAME:
+        return ".szsdlc/config.yml"
     for name in session.config.views:
         if session.config.view_path(name) == path:
             return f"the entities behind the {name!r} view"

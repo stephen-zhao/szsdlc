@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import dataclasses
+from dataclasses import dataclass, field
 
 from .. import migrate as core
-from ..errors import MigrationUnfinished, Refused
+from ..errors import BadInput, MigrationUnfinished, Refused
+from ..text import one_line
 from ._project import Project
 from ._registry import operation
 from ._types import Data
@@ -18,6 +20,10 @@ class MigrateParams(Data):
     apply: bool = False
     #: The format to end in, older or newer. None is the one this szsdlc writes.
     to: int | None = None
+    #: Question id to answer. A question that an answer brings up comes back open.
+    answers: dict[str, str] = field(default_factory=dict)
+    #: Who gave them. The items' journals and the commit say so. Needed to apply any.
+    who: str | None = None
 
 
 @dataclass(frozen=True)
@@ -35,12 +41,27 @@ class MigrateStep(Data):
     #: The format the project is in after this step.
     to: int
     changes: tuple[MigrateChange, ...]
+    #: What it does to which item: a status set, a value dropped.
+    notes: tuple[str, ...] = ()
+    #: `format` for a step to another format, `config` for a change that the config asks for.
+    kind: str = "format"
+
+
+@dataclass(frozen=True)
+class MigrateOption(Data):
+    value: str
+    #: What it does, where its name does not say.
+    text: str
 
 
 @dataclass(frozen=True)
 class MigrateQuestion(Data):
     id: str
     text: str
+    #: The answers there are. Without any, or when it is `free`, anything is one.
+    options: tuple[MigrateOption, ...] = ()
+    recommended: str | None = None
+    free: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,6 +85,9 @@ class MigrateResult(Data):
     #: Once applied, the szsdlc that can change the project, as a requirement
     #: like `<0.5.0`. None when it is this one.
     writable_by: str | None = None
+    #: What was decided and by whom, for the commit that holds this. None when
+    #: nothing was, or when szsdlc made the commit and it says so.
+    message: str | None = None
 
 
 @operation("migrate", params=MigrateParams, result=MigrateResult, kind="mutation", loads=False)
@@ -76,17 +100,21 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
     """
     from .. import config as config_module
 
+    who = one_line(params.who or "") or None
+    if params.apply and params.answers and who is None:
+        raise BadInput("migrate: who gives these answers? The history says who decided.",
+                       fix="szsdlc migrate --apply --who <name>, and the answers again")
     root = config_module.root_for(where)
     try:
         core.check_finished(root)
     except MigrationUnfinished:
         if not params.apply:
             raise
-        start, to = core.finish(root) or (0, 0)
+        start, to, message = core.finish(root) or (0, 0, "migrate")
         return MigrateResult(start, to, applied=True, resumed=True, writable_by=core.older_szsdlc(to),
-                             problem=_send(root, f"migrate to format {to}"))
+                             problem=_send(root, message), message=_for_the_commit(root, message))
 
-    plan = core.plan(config_module.load(where), params.to)
+    plan = core.plan(config_module.load(where), params.to, params.answers)
     if not params.apply:
         return _result(plan)
     if plan.is_empty:  # a run stopped before its last sync leaves only that to do
@@ -98,19 +126,28 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
     if problem:
         raise Refused(f"migrate: what is not sent yet has to be sent first. {problem}", fix="szsdlc sync")
     config = config_module.load(where)  # what arrived may have changed anything
-    plan = core.plan(config, params.to)
+    plan = core.plan(config, params.to, params.answers, who)
     if plan.is_empty:
         return _result(plan)
     if plan.questions:
         raise Refused(f"migrate: {len(plan.questions)} to answer first: "
-                      + "; ".join(f"{question.id}: {question.text}" for question in plan.questions),
+                      + "; ".join(one_line(f"{question.id}: {question.text}") for question in plan.questions),
                       fix=plan.command)
     if plan.errors:
         raise Refused(f"migrate: the result would have {len(plan.errors)} new "
                       f"error{'s' if len(plan.errors) != 1 else ''}, so nothing was written. {plan.errors[0]}",
                       fix=plan.command)
     core.apply(config, plan)
-    return _result(plan, applied=True, problem=_send(root, f"migrate to format {plan.to}"))
+    return dataclasses.replace(_result(plan, applied=True, problem=_send(root, plan.message)),
+                               message=_for_the_commit(root, plan.message))
+
+
+def _for_the_commit(root, message: str) -> str | None:
+    """The message, when it names a decision and szsdlc makes no commit that has it."""
+    from .. import backend as backend_module
+
+    backend = backend_module.locate(root)
+    return message if "\n" in message and (backend is None or backend.type in ("workdir", "dir")) else None
 
 
 def _draw(where: str | None) -> None:
@@ -140,8 +177,12 @@ def _result(plan, *, applied: bool = False, problem: str | None = None) -> Migra
 
     return MigrateResult(
         plan.start, plan.to,
-        steps=tuple(MigrateStep(step.title, step.to, changes(step.changes)) for step in plan.steps),
+        steps=tuple(MigrateStep(step.title, step.to, changes(step.changes), step.notes, step.kind)
+                    for step in plan.steps),
         after=changes(plan.after),
-        questions=tuple(MigrateQuestion(question.id, question.text) for question in plan.questions),
+        questions=tuple(MigrateQuestion(
+            question.id, question.text,
+            tuple(MigrateOption(option.value, option.text) for option in question.options),
+            question.recommended, question.free or not question.options) for question in plan.questions),
         errors=tuple(plan.errors), applied=applied, problem=problem,
         writable_by=core.older_szsdlc(plan.to) if applied else None)

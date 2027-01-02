@@ -1,0 +1,12 @@
+# Placement lives here and nowhere else — there is no priority field on an
+# entity. Written by `szsdlc schedule` / `szsdlc unschedule`.
+now:
+  - WI-0002
+  - WI-0001
+  - WI-0006
+next:
+  - EPIC-0001
+later:
+  - WI-0003
+  - WI-0004
+  - WI-0005

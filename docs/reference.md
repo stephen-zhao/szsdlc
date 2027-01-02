@@ -551,8 +551,30 @@ of the project's files, without the code they may lie beside. What differs is
 written back and synced. Items that changed get a journal line. Nothing is written
 while a step has an open question, when `validate` would find an error that is
 not there now, when a file changed meanwhile, when a folder the config names is a
-link, or when a record's schema is outside the project. A link inside an item
+link, when a record's schema is outside the project, or when templates at the
+project's root work out each other's names while they are drawn. A link inside an item
 that moves becomes an ordinary file or folder there; what it led to stays.
+
+**Questions.** What szsdlc cannot decide, it asks. The preview lists each open
+question with its options and the recommended one, and nothing is written while one
+is open. An answer can bring up another question.
+
+- **In a terminal,** `szsdlc migrate --apply` asks each in turn. Enter takes the
+  recommended answer, and Ctrl-C ends it with nothing written.
+- **Anywhere else,** give the answers with the command. `migrate --json` has the
+  questions for a program to read.
+
+```bash
+szsdlc migrate --answer status.work_item.bake=oven    # what would change then
+szsdlc migrate --apply --who mako --answers answers.yml
+```
+
+`answers.yml` has a line `<id>: <value>` for each question, and `--answer` goes before
+it. Who decided is `--who`, or else `$SZSDLC_AGENT` or, for a person, git's
+`user.name`. The items' journals say what was decided and by whom. Not every type
+has a journal, and a deleted item has none any more, so the commit that szsdlc
+makes names every answer too. Where you make the commit yourself, `migrate` prints
+what to put in its message.
 
 **Interrupted,** it is finished by running `szsdlc migrate --apply` again. Until
 then every command refuses, and no hook syncs, because the files are of two
@@ -561,10 +583,52 @@ away first. To start a new project in its place instead, `szsdlc init` names wha
 to delete.
 
 **Going back:** `szsdlc migrate --to <format>` previews it, and `--apply` does it.
-This szsdlc then refuses to write to the project. It ends by saying which one can.
+What the older format cannot say is asked about, or refused by name, and never
+dropped quietly. This szsdlc then refuses to write to the project. It ends by
+saying which one can.
 
 Comments in the config survive. A config written as one `{ … }` has to be put on
 lines of its own first.
+
+## Changing the config
+
+Change `.szsdlc/config.yml` whenever you like. An addition, such as a status, a
+field or a type, needs nothing else. When items no longer fit, because a status
+they have is gone or their type is, every write is refused until `szsdlc migrate`
+has changed the items too. Reading still works. Putting the config back as it was
+ends it as well.
+
+`migrate` shows and applies these changes in the same way as the steps between
+formats, and in the same run:
+
+| In the config | What happens to the items |
+|---|---|
+| a status is gone | they get another: you say which. For a step with phases that is one question, and the phase stays |
+| a step of reviewers has another name | reviews in it go to the new one, also those of items that are past it: approvals still count, and reviewers keep their place |
+| a step has no phases any more | `bake.active` becomes `bake` |
+| a type is gone | they become items of another type, or are deleted: you say which. Links and roadmaps name the new ids |
+| a type's `dir`, `section_file` or `layout`, `paths.roadmaps` or `paths.entity_file` changed | the files move |
+| a field is gone | its values are dropped, or move to a field that is new: then you say |
+| a field is required | items without one get its `default`, or the value you give |
+| a field has another type, or other choices | the value is kept where it reads as the new type. Otherwise you give another |
+| a relation is gone, or may not lead to a type any more | the links are dropped, or move to a relation that is new: then you say |
+| a relation takes only one | where an item names several, you say which stays |
+| a horizon or roadmap is gone | its items go to another: you say which |
+| a type's `prefix` or `id.pattern` changed | refused. Ids are in commits and texts that szsdlc does not change |
+
+**Nothing goes unsaid.** The preview names every value and link that is dropped and
+every status set, and so does the item's journal, if its type keeps one. A field
+that the config never had may be a typo, so dropping it is asked about too.
+
+**`.szsdlc/conforms-to.yml`** is how szsdlc knows what changed: the config that the
+files last fitted. szsdlc writes it, and nobody else should. Keep it in git. A
+project that does not have it yet gets it with the first write, so write once, for
+example with `szsdlc render`, before you change the config: without it nobody
+notices that a type is gone. While it cannot be read, as after a merge with
+conflicts, every write is refused.
+
+One item that somebody broke by hand does not stop the others from writing.
+`validate` reports it, and `szsdlc migrate` mends that as well.
 
 ## Hooks
 
@@ -1122,6 +1186,52 @@ A new command is an operation first:
 
 `tests/_cli/test_parity.py` fails until the command and the operation agree.
 
+### Changing the project format
+
+A change that makes szsdlc read or write a project's files differently needs a
+migration step, so that no project has to be changed by hand. A new config key
+with a default, or a new kind of generated file, does not.
+
+1. **The step** is a module `src/szsdlc/migrations/to_<format>.py` with a `STEP`,
+   added at the end of `STEPS` in `migrations/__init__.py`. Its number is the next
+   one, and its `szsdlc` the version it will be released in. Once released, a
+   step is never changed.
+2. **`up` and `down`** get the root of a copy of the project, and change any file
+   in it: the config, items, roadmaps. Use none of szsdlc's operations, which
+   will have moved on when the step is old. Change the config with
+   `config_text.replace`, on the smallest key that does it, because a comment
+   inside what is replaced goes with it. Look first whether the key is there: most
+   projects leave it to the defaults. Journals, views and the format number
+   are not the step's to write.
+3. **What the other format cannot say is never dropped quietly.** Ask about each
+   thing a person has to decide, or raise `Refused` and name what would be lost.
+   This is mostly for `down`. Name files as the project does: the root is a
+   temporary folder.
+   - `where, when = ask(Question(…), Question(…))` gives the answers back. With
+     one still open, the step ends there, and what it did is thrown away.
+   - Ask in one call what does not depend on another answer. Each call is a round
+     for whoever answers.
+   - Give options where there are any, saying what each does, and recommend one
+     if it is likely. The history quotes the question's id and the answer, so make
+     the id say what it is about.
+4. **`read`** turns an old project's config, in memory, into what the new code
+   understands, with the same meaning. It is how `list`, `next` and `context` work
+   before a migration. It also pins any default that the new format changes.
+5. **The fixture** is `tests/formats/<format>/`: a project in the new format with
+   everything that format can say, without generated files. Never change the older
+   ones.
+6. **The other tests** make projects that do not say their format, which is then
+   format 1, so every write to them is refused. With the first step, let the
+   helpers that make them (`tests/conftest.py`) write the current number.
+
+`tests/test_migrations.py` then tries the step: up and down gives the same files,
+down from the new fixture asks, refuses or loses nothing, and does with the
+answers it offers. A project as `init` leaves it goes up and down too. The project
+in each format goes through every later step and back, reading the same before and
+after.
+It fails while the fixture is missing. Whether a question covers all that would
+be lost is for you and the reviewer to check.
+
 ### Where a test goes
 
 The test tree mirrors the source tree: the tests for `src/szsdlc/<path>/<module>.py` live
@@ -1162,7 +1272,9 @@ Fixtures the CLI's tests share are in `tests/_cli/conftest.py`.
 | `src/szsdlc/model.py` | Entity parsing for every layout, frontmatter round-trip, progress parsing |
 | `src/szsdlc/sections.py` | The `section` layout's storage: split one shared file into entries, and write one back without disturbing its neighbours |
 | `src/szsdlc/graph.py` | Relation graph, inverse derivation, derived attributes, cycle detection |
-| `src/szsdlc/migrate.py` | The project's format, the steps between formats, and running them on a copy |
+| `src/szsdlc/migrate.py` | The project's format: who may read and write it, and running the steps between formats on a copy |
+| `src/szsdlc/conform.py` | What in a project's files does not fit its config after that changed, and putting it right ([what it does](#changing-the-config)) |
+| `src/szsdlc/migrations/` | The steps between formats, one module each ([how to write one](#changing-the-project-format)) |
 | `src/szsdlc/config_text.py` | Changing one key of a hand-written config, comments kept |
 | `src/szsdlc/roadmap.py` | Roadmap records, horizons, placement operations |
 | `src/szsdlc/workflow.py` | Status transitions and gate evaluation |

@@ -8,10 +8,12 @@ import os
 import shutil
 
 import pytest
+import yaml
 
-from szsdlc import atomic, hooks, migrate, ops
+from szsdlc import atomic, conform, hooks, migrate, ops
 from szsdlc import config as config_module
 from szsdlc.errors import BadInput, ConfigError, MigrationUnfinished, NeedsMigrating, NewerProject, Refused
+from szsdlc.migrations import Option, Question
 
 from migrations import CONFIG, THREE, TWO
 
@@ -46,9 +48,12 @@ def steps(monkeypatch):
 
 def asked(step, *, down=False):
     """`step`, with a question it cannot do without."""
-    def ask(root):
-        return [migrate.Question("where", "Where does it go?")]
-    return dataclasses.replace(step, **{"down" if down else "up": ask})
+    way = "down" if down else "up"
+
+    def first(root, ask):
+        ask(Question("where", "Where does it go?", (Option("here"), Option("there"))))
+        getattr(step, way)(root, ask)
+    return dataclasses.replace(step, **{way: first})
 
 
 # -- the number ------------------------------------------------------------
@@ -231,9 +236,33 @@ def test_up_and_back_down_gives_the_same_project(old, steps):
     assert [step.to for step in down.steps] == [2, 1]
     after = files(old)
     differ = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
-    assert {p for p in differ if not p.endswith("journal.md")} == {".szsdlc/config.yml"}
+    assert {p for p in differ if not p.endswith("journal.md")} == {".szsdlc/config.yml", ".szsdlc/conforms-to.yml"}
     steps()  # the older szsdlc it went back for can use it
     ops.call("capture", {"text": "works"}, str(old))
+
+
+def test_the_config_is_followed_after_the_steps_up_and_before_those_down(old, steps):
+    """Only today's format is known, so a changed config is dealt with in that one."""
+    config = old / ".szsdlc" / "config.yml"
+
+    def require(name):
+        field = f"      {name}: {{type: text, required: true, default: Main}}\n"
+        text = config.read_text()
+        config.write_text(text.replace("    fields:\n", "    fields:\n" + field) if "    fields:\n" in text
+                          else text.replace("  work_item:\n", "  work_item:\n    fields:\n" + field))
+    steps(TWO)
+    require("shop")
+    up = ops.call("migrate", {"apply": True}, str(old))
+    assert [(step.kind, step.to) for step in up.steps] == [("format", 2), ("config", 2)]
+    ops.call("log", {"ref": "WI-0001", "message": "works"}, str(old))
+    require("oven")
+    down = ops.call("migrate", {"apply": True, "to": 1}, str(old))
+    assert [(step.kind, step.to) for step in down.steps] == [("config", 2), ("format", 1)]
+    steps()  # the older szsdlc: what it fits is noted in its own format
+    loaded = config_module.load(old)
+    assert conform.remembered(loaded) == loaded.own
+    data = ops.Project(str(old)).entity("WI-0001").data
+    assert (data["shop"], data["oven"]) == ("Main", "Main")
 
 
 def test_to_a_format_in_between(old, steps):
@@ -261,8 +290,57 @@ def test_an_open_question_stops_the_plan_there_and_is_not_applied(old, steps):
     assert files(old) == before
 
 
+@pytest.fixture
+def someday(old, steps):
+    """The project in format 2 with an item on a list that format 1 does not have."""
+    steps(TWO)
+    ops.call("migrate", {"apply": True}, str(old))
+    config = old / ".szsdlc" / "config.yml"
+    config.write_text(config.read_text().replace("[now, backlog]", "[now, backlog, someday]"))
+    ops.call("schedule", {"ref": "WI-0002", "horizon": "someday"}, str(old))
+    return old
+
+
+def test_a_step_has_the_answers_to_what_it_asks(someday):
+    (question,) = ops.call("migrate", {"to": 1}, str(someday)).questions
+    assert (question.id, [option.value for option in question.options], question.recommended, question.free) == (
+        "list.someday", ["now", "backlog"], "backlog", False)
+    answers = {"list.someday": "now"}
+    (step,) = ops.call("migrate", {"to": 1, "answers": answers}, str(someday)).steps
+    assert step.notes == ("list.someday = now",)
+    assert ops.call("migrate", {"to": 1, "answers": answers, "who": " pat ", "apply": True}, str(someday)).applied
+    assert yaml.safe_load((someday / "roadmaps" / "roadmap.yml").read_text())["now"] == ["WI-0002"]
+
+
+def test_the_journal_says_what_was_decided_and_by_whom(old, steps):
+    def up(root, ask):
+        (mark,) = ask(Question("mark", "Which mark?"))
+        item = next(root.glob("work-items/WI-0001*/entity.md"))
+        item.write_text(item.read_text() + f"{mark}\n")
+        TWO.up(root, ask)
+    steps(dataclasses.replace(TWO, up=up))
+    ops.call("migrate", {"apply": True, "answers": {"mark": "Seen"}, "who": "pat"}, str(old))
+    project = ops.Project(str(old))
+    assert "Migrated from format 1 to 2, with mark = Seen, decided by pat.\n" in (
+        project.entity("WI-0001").read_artifact("journal.md"))
+    assert "mark" not in (project.entity("WI-0002").read_artifact("journal.md") or "")
+
+
+@pytest.mark.parametrize(("params", "said"), [
+    ({"answers": {"list.someday": "never"}}, "'never' is not one of the answers"),
+    ({"answers": {"list.someday": "now", "list.other": "now"}}, "list.other is not a question of this migration"),
+    ({"answers": {"list.someday": "now"}, "apply": True}, "who gives these answers"),
+    ({"answers": {"list.someday": "now"}, "apply": True, "who": "  "}, "who gives these answers"),
+])
+def test_answers_that_cannot_be_used_are_refused(someday, params, said):
+    before = files(someday)
+    with pytest.raises(BadInput, match=said):
+        ops.call("migrate", {"to": 1, **params}, str(someday))
+    assert files(someday) == before
+
+
 def test_a_result_with_a_new_error_is_not_applied(old, steps):
-    def breaks(root):
+    def breaks(root, ask):
         roadmap = root / "roadmaps" / "roadmap.yml"
         roadmap.write_text(roadmap.read_text().replace("WI-0001", "WI-0099"))
     steps(dataclasses.replace(TWO, up=breaks))
@@ -274,14 +352,14 @@ def test_a_result_with_a_new_error_is_not_applied(old, steps):
 
 
 def test_a_result_that_does_not_load_is_refused(old, steps):
-    steps(dataclasses.replace(TWO, up=lambda root: (root / ".szsdlc/config.yml").write_text("nonsense: 1\n") and None))
+    steps(dataclasses.replace(TWO, up=lambda root, ask: (root / ".szsdlc/config.yml").write_text("nonsense: 1\n") and None))
     with pytest.raises(Refused, match="cannot be read.*nonsense"):
         ops.call("migrate", {}, str(old))
 
 
 def test_the_code_beside_the_project_is_not_copied(old, steps):
     seen = []
-    steps(dataclasses.replace(TWO, up=lambda root: seen.append(files(root)) or TWO.up(root)))
+    steps(dataclasses.replace(TWO, up=lambda root, ask: seen.append(files(root)) or TWO.up(root, ask)))
     ops.call("migrate", {}, str(old))
     assert "roadmaps/roadmap.yml" in seen[0] and not any(path.startswith("src/") for path in seen[0])
 
@@ -292,7 +370,7 @@ def test_a_type_kept_at_the_root_is_migrated_without_the_code(make_project, tmp_
     (root / "main.py").write_text("x\n")
     ops.call("new", {"type": "work_item", "title": "One"}, str(root))
     seen = []
-    steps(dataclasses.replace(TWO, up=lambda copy: seen.extend(files(copy)) or TWO.up(copy)))
+    steps(dataclasses.replace(TWO, up=lambda copy, ask: seen.extend(files(copy)) or TWO.up(copy, ask)))
     ops.call("migrate", {"apply": True}, str(root))
     assert any(path.startswith("WI-0001") for path in seen) and "main.py" not in seen
     assert ops.call("validate", {}, str(root)).errors == 0 and (root / "main.py").is_file()
@@ -306,9 +384,9 @@ def test_a_link_out_of_the_project_is_neither_followed_nor_changed(old, steps, t
     (old / "standards" / "theirs.md").symlink_to(outside)
     (old / "standards" / "loop").symlink_to(old / "standards")
 
-    def up(root):
+    def up(root, ask):
         assert not (root / "standards" / "theirs.md").exists()
-        return TWO.up(root)
+        return TWO.up(root, ask)
     steps(dataclasses.replace(TWO, up=up))
     ops.call("migrate", {"apply": True}, str(old))
     assert outside.read_text() == "theirs\n" and (old / "standards" / "theirs.md").is_symlink()
@@ -342,9 +420,9 @@ def test_a_link_in_an_item_that_moves_goes_and_what_it_names_stays(old, steps, f
 def test_an_edit_made_while_it_was_planned_is_not_overwritten(old, steps):
     roadmap = old / "roadmaps" / "roadmap.yml"
 
-    def up(root):
+    def up(root, ask):
         roadmap.write_text(roadmap.read_text() + "# mine\n")
-        return TWO.up(root)
+        return TWO.up(root, ask)
     steps(dataclasses.replace(TWO, up=up))
     with pytest.raises(Refused, match="roadmap.yml changed while"):
         ops.call("migrate", {"apply": True}, str(old))
@@ -355,11 +433,11 @@ def test_a_file_added_while_it_was_planned_is_not_left_behind(old, steps):
     """The folder it was added to moves, so it would be left in the old one."""
     runs = []
 
-    def up(root):
+    def up(root, ask):
         runs.append(root)
         if len(runs) == 2:  # the plan that is applied, made after the sync
             next((old / "work-items").glob("WI-0001*")).joinpath("findings.md").write_text("mine\n")
-        return THREE.up(root)
+        return THREE.up(root, ask)
     steps(TWO, dataclasses.replace(THREE, up=up))
     with pytest.raises(Refused, match="findings.md changed while"):
         ops.call("migrate", {"apply": True}, str(old))
@@ -370,18 +448,18 @@ def test_a_file_added_while_it_was_planned_is_not_left_behind(old, steps):
                                   lambda path: path.parent.write_text("a file\n")])
 def test_something_in_the_way_is_refused_before_anything_is_written(old, steps, make):
     """Written over half way, it would leave a migration that can never be finished."""
-    def up(root):
+    def up(root, ask):
         (root / "new").mkdir()
         (root / "new" / "file.yml").write_text("x\n")
-        return TWO.up(root)
+        return TWO.up(root, ask)
 
     runs = []
 
-    def in_the_way(root):
+    def in_the_way(root, ask):
         runs.append(root)
         if len(runs) == 2:  # planned once to see what there is to do, and again after the sync
             make(old / "new" / "file.yml")
-        return up(root)
+        return up(root, ask)
     steps(dataclasses.replace(TWO, up=in_the_way))
     with pytest.raises(Refused, match="^new.* in the way"):
         ops.call("migrate", {"apply": True}, str(old))
@@ -392,12 +470,12 @@ def test_a_file_can_become_a_folder_of_its_name_and_back(old, steps):
     """`list` is a file in format 1, and a folder in format 2."""
     (old / "roadmaps" / "list").write_text("x\n")
 
-    def up(root):
+    def up(root, ask):
         (root / "roadmaps" / "list").unlink()
         (root / "roadmaps" / "list").mkdir()
         (root / "roadmaps" / "list" / "one").write_text("x\n")
 
-    def down(root):
+    def down(root, ask):
         shutil.rmtree(root / "roadmaps" / "list")
         (root / "roadmaps" / "list").write_text("x\n")
     steps(dataclasses.replace(TWO, up=up, down=down))
@@ -410,12 +488,12 @@ def test_a_file_can_become_a_folder_of_its_name_and_back(old, steps):
 def test_a_second_error_of_one_item_is_new_too(old, steps):
     item = next((old / "work-items").glob("WI-0002*"))
     item = item / "entity.md" if item.is_dir() else item
-    item.write_text(item.read_text().replace("status: idea", "status: idea\nodd: 1"))
+    item.write_text(item.read_text().replace("status: idea", "status: idea\ntags: [5]"))
 
-    def up(root):
+    def up(root, ask):
         copy = root / item.relative_to(old)
-        copy.write_text(copy.read_text().replace("odd: 1", "odd: 1\nrelations: 5"))
-        return TWO.up(root)
+        copy.write_text(copy.read_text().replace("title: Two", "title: 2"))
+        return TWO.up(root, ask)
     steps(TWO)
     assert not ops.call("migrate", {}, str(old)).errors
     steps(dataclasses.replace(TWO, up=up))
@@ -481,9 +559,37 @@ def test_templates_at_the_root_are_copied_with_what_they_include(old, steps, cos
     (old / "views" / "_broken.md.j2").write_text("{# the project's own, which szsdlc's templates include #}\n")
     costs("cost.yml", template="cost.md.j2", templates=".", body="{% include 'part.j2' %}")
     seen = []
-    steps(dataclasses.replace(TWO, up=lambda root: seen.extend(files(root)) or TWO.up(root)))
+    steps(dataclasses.replace(TWO, up=lambda root, ask: seen.extend(files(root)) or TWO.up(root, ask)))
     ops.call("migrate", {"apply": True}, str(old))
     assert {"part.j2", "views/_broken.md.j2"} <= set(seen) and not any(path.startswith("src/") for path in seen)
+
+
+def test_a_template_named_only_while_drawing_gets_a_refusal_that_helps(old, steps, costs):
+    (old / "p7.j2").write_text("seven\n")
+    costs("cost.yml", template="cost.md.j2", templates=".", body="{% include 'p' ~ data.total ~ '.j2' %}")
+    steps(TWO)
+    with pytest.raises(Refused, match="cost.md.j2 works out the name of another") as refused:
+        ops.call("migrate", {}, str(old))
+    assert refused.value.fix.startswith("move the templates to a folder of their own")
+    (old / "templates").mkdir()
+    for name in ("cost.md.j2", "p7.j2"):
+        (old / name).rename(old / "templates" / name)
+    config = old / ".szsdlc" / "config.yml"
+    config.write_text(config.read_text().replace("templates: .", "templates: templates"))
+    assert ops.call("migrate", {"apply": True}, str(old)).applied
+
+
+def test_a_step_that_refuses_is_heard_and_nothing_is_written(old, steps):
+    def down(root, ask):
+        raise Refused("format 1 cannot say how long an item may take.", fix="szsdlc set WI-0001 limit=")
+    steps(TWO)
+    ops.call("migrate", {"apply": True}, str(old))
+    steps(dataclasses.replace(TWO, down=down))
+    before = files(old)
+    for params in ({"to": 1}, {"to": 1, "apply": True}):
+        with pytest.raises(Refused, match="cannot say how long"):
+            ops.call("migrate", params, str(old))
+    assert files(old) == before
 
 
 def test_a_schema_outside_the_project_is_named(old, steps, costs, tmp_path):
@@ -508,8 +614,8 @@ def test_every_fix_keeps_the_format_that_was_asked_for(old, steps, monkeypatch):
         ops.call("migrate", {"apply": True, "to": 2}, str(old))
     assert refused.value.fix == "szsdlc migrate --to 2"
 
-    def breaks(root):
-        THREE.down(root)
+    def breaks(root, ask):
+        THREE.down(root, ask)
         roadmap = root / "roadmaps" / "roadmap.yml"
         roadmap.write_text(roadmap.read_text().replace("WI-0001", "WI-0099"))
     steps(TWO, dataclasses.replace(THREE, down=breaks))
@@ -517,8 +623,8 @@ def test_every_fix_keeps_the_format_that_was_asked_for(old, steps, monkeypatch):
         ops.call("migrate", {"apply": True, "to": 2}, str(old))
     assert refused.value.fix == "szsdlc migrate --to 2"
 
-    def edited(root):
-        THREE.down(root)
+    def edited(root, ask):
+        THREE.down(root, ask)
         with (old / "roadmaps" / "roadmap.yml").open("a") as file:
             file.write("# edited\n")
     steps(TWO, dataclasses.replace(THREE, down=edited))

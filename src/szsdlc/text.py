@@ -13,6 +13,7 @@ Three primitives, each protecting a different invariant:
   mistyped references, and the near-duplicate tag warning. Transposition
   counts as one edit, because ``dns`` versus ``dsn`` is *the* typo this is
   meant to catch and plain Levenshtein scores it as two.
+- :func:`one_line` — a value from a file, safe to quote in a journal or a terminal.
 - :func:`clip` — the display bound. A title may be derived from body text,
   so it is only as short as whoever captured it felt like being; every
   human-facing row goes through here and no ``--json`` field does.
@@ -63,6 +64,17 @@ def clip(text: str, max_length: int = TITLE_MAX_LENGTH, *, marker: str = "…") 
     kept = collapsed[:max_length - len(marker)]
     head, _, _ = kept.rpartition(" ")
     return (head or kept).rstrip(" ,;:.-") + marker
+
+
+def one_line(text: str) -> str:
+    """`text` as part of a line, when somebody else wrote it.
+
+    Line breaks become spaces, so that it cannot pass for the next line of a
+    journal. Anything else that does not print, such as the start of a
+    terminal's control sequence, is shown as its escape.
+    """
+    return "".join(char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+                   for char in _WHITESPACE.sub(" ", text).strip())
 
 
 def normalize_tag(tag: str) -> str:
