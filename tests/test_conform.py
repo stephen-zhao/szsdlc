@@ -118,10 +118,29 @@ def test_one_item_broken_by_hand_stops_nobody_and_migrate_mends_it(bakery):
     fits(bakery)
 
 
-@pytest.mark.parametrize("content", [b"<<<<<<< ours\na: 1\n=======\n", b"- a list\n", b"\xff\xfe",
-                                     b"entity_types: 3\n"])
-def test_what_cannot_be_read_is_not_known(bakery, content):
-    (bakery / ".szsdlc" / "conforms-to.yml").write_bytes(content)
+@pytest.mark.parametrize("content", [b"<<<<<<< ours\na: 1\n=======\n", b"- a list\n", b"\xff\xfe"])
+def test_what_cannot_be_read_is_not_taken_for_a_config_that_everything_fits(bakery, content):
+    """A removed type would go unnoticed, and the next write would put this config in its place."""
+    path = bakery / ".szsdlc" / "conforms-to.yml"
+    good = path.read_bytes()
+    change(bakery, (RECIPE, ""), ("target_types: [recipe]", "target_types: [requirement]"))
+    path.write_bytes(content)
+    with pytest.raises(NeedsMigrating, match="conforms-to.yml cannot be read"):
+        ops.call("log", {"ref": "WI-0002", "message": "hello"}, str(bakery))
+    with pytest.raises(Refused, match="cannot tell what changed") as refused:
+        migrate(bakery)
+    assert "from git" in refused.value.fix and path.read_bytes() == content
+    path.write_bytes(good)
+    assert "type.recipe" in questions(bakery)
+
+
+@pytest.mark.parametrize("content", [None, "entity_types: 3\n"], ids=["missing", "no-config-today"])
+def test_without_what_was_remembered_the_files_are_taken_as_they_are(bakery, content):
+    """Every project has none before its first write, and a later szsdlc may not take an old config."""
+    path = bakery / ".szsdlc" / "conforms-to.yml"
+    path.unlink()
+    if content:
+        path.write_text(content)
     ops.call("log", {"ref": "WI-0002", "message": "hello"}, str(bakery))
     assert conform.remembered(config.load(str(bakery))) == yaml.safe_load(TEXT)
 
@@ -137,6 +156,67 @@ def test_a_renamed_step_is_one_question_and_keeps_the_phase(bakery):
     migrate(bakery, status__work_item__bake="oven")
     assert item(bakery, "WI-0001")["status"] == "oven.active"
     assert "After a change of the config: status bake.active → oven.active." in journal(bakery, "WI-0001")
+    fits(bakery)
+
+
+#: A step of reviewers under another name. The packaged config has a `review` too.
+CHECK = (("        review:\n", "        review: null\n        check:\n"), ("[review, dropped]", "[check, dropped]"))
+AT = "bakery/bread#1@"
+
+
+def reviewed(root: Path, verdict: str) -> None:
+    """WI-0006 with both reviews finished: approved and done with them, or back with its author."""
+    (next(root.glob("work-items/WI-0006*")) / "plan.md").write_text("- [x] Bake.\n")
+    for who in ("sam", "kim"):
+        ops.call("review_claim", {"ref": "WI-0006", "who": who}, str(root))
+        ops.call("review_verdict", {"ref": "WI-0006", "who": who, "verdict": verdict,
+                                    "at": [AT + "1a2b3c4d"]}, str(root))
+
+
+def test_an_approval_is_still_void_after_a_new_commit_when_its_step_has_another_name(bakery):
+    """Nothing is in the step itself, so only the reviews say that something has to change."""
+    change(bakery, ("[rework, done, dropped]", "[rework, merge, dropped]"),
+           ("        rework:\n", "        merge: {phases: [queued], holder: owner, to: [done]}\n        rework:\n"))
+    reviewed(bakery, "approve")
+    assert item(bakery, "WI-0006")["status"] == "merge.queued"
+    change(bakery, *CHECK)
+    with pytest.raises(NeedsMigrating):
+        ops.call("review_update", {"ref": "WI-0006", "at": [AT + "b" * 40]}, str(bakery))
+    assert questions(bakery) == {"reviews.work_item.review": (["check", "-"], "check")}
+    migrate(bakery, reviews__work_item__review="check")
+    assert "reviews in review → check" in journal(bakery, "WI-0006")
+    fits(bakery)
+    ops.call("review_update", {"ref": "WI-0006", "at": [AT + "b" * 40]}, str(bakery))
+    assert item(bakery, "WI-0006")["status"] == "check.queued"
+
+
+def test_reviewers_keep_their_place_when_their_step_has_another_name(bakery):
+    reviewed(bakery, "request-changes")
+    assert item(bakery, "WI-0006")["status"] == "rework.queued"
+    change(bakery, *CHECK)
+    migrate(bakery, reviews__work_item__review="check")
+    for status in ("rework.active", "check.queued"):
+        ops.call("set", {"ref": "WI-0006", "assignments": [f"status={status}"]}, str(bakery))
+    assert [(r["who"], r["step"]) for r in item(bakery, "WI-0006")["reviews"]] == [("sam", "check"), ("kim", "check")]
+
+
+def test_one_answer_moves_an_item_in_review_and_its_reviews(bakery):
+    change(bakery, *CHECK)
+    assert list(questions(bakery)) == ["status.work_item.review"]
+    migrate(bakery, status__work_item__review="check")
+    found = item(bakery, "WI-0006")
+    assert found["status"] == "check.active" and {r["step"] for r in found["reviews"]} == {"check"}
+    fits(bakery)
+
+
+def test_an_answer_that_is_no_step_of_reviewers_leaves_their_reviews_to_be_asked_about(bakery):
+    change(bakery, *CHECK)
+    answer = {"status__work_item__review": "rework"}
+    assert questions(bakery, **answer) == {"reviews.work_item.review": (["check", "-"], "check")}
+    migrate(bakery, **answer, reviews__work_item__review="-")
+    found = item(bakery, "WI-0006")
+    assert found["status"] == "rework.active" and "reviews" not in found
+    assert "reviews in review dropped: sam approve-with-comments, kim active" in journal(bakery, "WI-0006")
     fits(bakery)
 
 
@@ -194,6 +274,45 @@ def test_an_item_that_ends_with_its_new_status_leaves_the_roadmaps(bakery):
     migrate(bakery, status__work_item__bake="dropped")
     assert "WI-0001" not in (bakery / "roadmaps" / "roadmap.yml").read_text()
     assert "off the roadmap roadmap" in journal(bakery, "WI-0001")
+
+
+LOAF = """\
+  loaf:
+    prefix: LOAF
+    title: Loaf
+    dir: loaves
+    layout: file
+    fields:
+      assignee: {type: text}
+      reviews: {type: array}
+      review_commits: {type: array}
+      finished_by: {type: text}
+      executed_by: {type: array}
+      opened: {type: date, required: true}
+    workflow:
+      initial: knead
+      states:
+        knead: {phases: [queued, active, finished], to: [taste]}
+        taste: {phases: [queued, active], to: [eaten, redo], holder: reviewers}
+        redo: {phases: [queued, active], to: [taste], holder: author}
+        eaten: {terminal: true}
+"""
+
+
+def test_the_reviews_of_a_converted_item_go_to_the_reviewers_of_its_new_type(bakery):
+    change(bakery, ("  recipe:\n", LOAF + "  recipe:\n"))
+    (bakery / "loaves").mkdir()
+    (bakery / "loaves" / "LOAF-0001-rye.md").write_text(
+        "---\nid: LOAF-0001\ntitle: Rye\nstatus: eaten\nopened: 2027-01-02\nreviews: "
+        "[{who: sam, phase: finished, step: taste, verdict: approve}]\n---\n")
+    ops.call("render", {}, str(bakery))
+    change(bakery, (LOAF, ""))
+    answers = {"type__loaf": "work_item", "status__loaf__eaten": "dropped"}
+    assert questions(bakery, **answers) == {"reviews.work_item.taste": (["review", "-"], None)}
+    migrate(bakery, **answers, reviews__work_item__taste="review")
+    assert item(bakery, "WI-0007")["reviews"] == [
+        {"who": "sam", "phase": "finished", "step": "review", "verdict": "approve"}]
+    fits(bakery)
 
 
 def test_a_removed_type_can_be_deleted(bakery):
@@ -406,6 +525,13 @@ def test_a_horizon_that_is_gone_is_asked_about(bakery):
     migrate(bakery, horizon__roadmap__next="soon")
     assert "soon:\n  - EPIC-0001" in (bakery / "roadmaps" / "roadmap.yml").read_text()
     fits(bakery)
+
+
+def test_it_says_which_items_cannot_stay_off_the_roadmap(bakery):
+    change(bakery, ("[now, next, later]", "[now, later]"), ("work_item: ready", "epic: open"))
+    options = migrate(bakery, apply=False).questions[0].options
+    assert options[-1].value == "-" and options[-1].text.endswith("where validate then misses EPIC-0001")
+    assert not any("misses" in option.text for option in options[:-1])
 
 
 def test_a_roadmap_that_is_gone_moves_to_another_and_its_horizons_are_asked_about(bakery):

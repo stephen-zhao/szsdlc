@@ -33,7 +33,7 @@ from .ids import IdSpace
 from .migrations import Option, Question
 from .model import Entity, EntityStore, frontmatter_schema, load_all, relayout
 from .render import YAML_BANNER
-from .roadmap import Roadmap
+from .roadmap import Roadmap, needs_placement
 from .text import one_line, slugify
 
 FILENAME = "conforms-to.yml"
@@ -61,7 +61,7 @@ def remembered(config: Config) -> dict[str, Any] | None:
     """The project's own config as it was when its files last fitted it, or None when that is not known."""
     try:
         own = yaml.safe_load(path_for(config.root).read_bytes())
-    except (OSError, yaml.YAMLError, UnicodeDecodeError):  # a merge can leave it unreadable
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):  # a merge can leave it unreadable: see `misfits`
         return None
     return own if isinstance(own, dict) else None
 
@@ -128,6 +128,9 @@ def misfits(config: Config) -> Iterator[Misfit]:
 
     Each is worked out from the files as they are. After one has run, ask again.
     """
+    if path_for(config.root).exists() and remembered(config) is None:
+        yield _unknown()  # the next write would put this config there, and what had to change would never be known
+        return
     old = earlier(config)
     store = load_all(config)
     found = False
@@ -138,7 +141,7 @@ def misfits(config: Config) -> Iterator[Misfit]:
     yield from _statuses(config, old, store)
     yield from _fields(config, old, store)
     yield from _relations(config, old, store)
-    yield from _roadmaps(config, old)
+    yield from _roadmaps(config, old, store)
     if old is not None and not found:
         yield from _unread(config, old)
 
@@ -149,6 +152,14 @@ def _refuse(problem: str, fix: str) -> Callable[[Changes], None]:
     return run
 
 
+def _unknown() -> Misfit:
+    path = f"{config_module.CONFIG_DIRNAME}/{FILENAME}"
+    return Misfit(f"{path} cannot be read", _refuse(
+        f"{path} cannot be read, so szsdlc cannot tell what changed in the config.",
+        f"put {path} back from git, after a merge either side of it; "
+        "or delete it, if the config has not changed"))
+
+
 def _undo(key: str) -> str:
     return f"put {key} back as it was in .szsdlc/config.yml"
 
@@ -156,6 +167,12 @@ def _undo(key: str) -> str:
 def _count(things: Iterable[Any], noun: str) -> str:
     number = len(list(things))
     return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _some(refs: Iterable[str]) -> str:
+    """The first three, and a sign that there are more."""
+    refs = list(refs)
+    return ", ".join(refs[:3]) + (", …" if len(refs) > 3 else "")
 
 
 def _only(names: Iterable[str]) -> str | None:
@@ -499,20 +516,35 @@ _LINK = re.compile(r"\[\[([^\]|#]+)([|#][^\]]*)?\]\]")
 
 
 def _statuses(config: Config, old: Config | None, store: EntityStore) -> Iterator[Misfit]:
+    """Statuses that are gone, and steps that an item's reviews name and that are not its reviewers' any more."""
+    from .ops.review import reviewers
+
     for now in config.entity_types.values():
+        was, where = _type_before(old, now), _review_steps(now)
         steps: dict[str, list[Entity]] = {}
+        reviewed: dict[str, list[Entity]] = {}
         for entity in store.of_type(now.name):
             if entity.status is not None and entity.status not in now.workflow.states:
                 steps.setdefault(entity.status.partition(".")[0], []).append(entity)
+            for step in dict.fromkeys(r.step for r in reviewers(entity) if r.step and where and r.step not in where):
+                reviewed.setdefault(step, []).append(entity)
         for step, entities in steps.items():
-            yield _step_gone(now, _type_before(old, now), step, entities)
+            yield _step_gone(now, was, step, entities, reviewed.pop(step, []))
+        for step, entities in reviewed.items():
+            yield _reviews_gone(now, was, step, entities)
+
+
+def _review_steps(now: EntityType) -> list[str]:
+    return [name for name, step in now.workflow.steps.items() if step.holder == "reviewers"]
 
 
 def _type_before(old: Config | None, now: EntityType) -> EntityType | None:
     return old.type_for_prefix(now.prefix) if old is not None else None
 
 
-def _step_gone(now: EntityType, was: EntityType | None, step: str, entities: list[Entity]) -> Misfit:
+def _step_gone(now: EntityType, was: EntityType | None, step: str, entities: list[Entity],
+               reviewed: list[Entity]) -> Misfit:
+    """`reviewed` are the items with reviews in that step. They may be in any status."""
     states = now.workflow.states
     phases = {entity.status.partition(".")[2] for entity in entities}
     title = f"{now.name}: status {step or '(empty)'}"
@@ -535,7 +567,7 @@ def _step_gone(now: EntityType, was: EntityType | None, step: str, entities: lis
     question = Question(
         f"status.{now.name}.{step or 'empty'}",
         f"The workflow of {now.name} has no {step or 'empty status'}, and {_count(entities, 'item')} "
-        f"({', '.join(entity.id.text for entity in entities[:3])}{', …' if len(entities) > 3 else ''}) "
+        f"({_some(entity.id.text for entity in entities)}) "
         f"{'has' if len(entities) == 1 else 'have'} it. Which status instead?",
         options=tuple(options), recommended=likely)
 
@@ -543,8 +575,40 @@ def _step_gone(now: EntityType, was: EntityType | None, step: str, entities: lis
         answer = changes.answers[question.id]
         _set_status(entities, lambda status: f"{answer}.{status.partition('.')[2]}" if answer in whole else answer,
                     changes)
+        to = answer.partition(".")[0]
+        if to in _review_steps(now):  # else there is no telling where they belong, and that is asked next
+            _set_review_step(reviewed, step, to, changes)
 
     return Misfit(f"{title} is gone", run, (question,))
+
+
+def _reviews_gone(now: EntityType, was: EntityType | None, step: str, entities: list[Entity]) -> Misfit:
+    """Reviews in a step that has no items in it: an approval counts, and reviewers return, by the step's name."""
+    where = _review_steps(now)
+    new = [name for name in where if was is not None and name not in _review_steps(was)]
+    question = Question(
+        f"reviews.{now.name}.{step}",
+        f"Reviewers of a {now.name} have no step {step} any more, and {_count(entities, 'item')} "
+        f"({_some(entity.id.text for entity in entities)}) "
+        f"{'has' if len(entities) == 1 else 'have'} reviews in it. Which step are they in now?",
+        options=(*(Option(name) for name in (*new, *(name for name in where if name not in new))),
+                 Option(DROP, "drop the reviews: a new commit then sends no approved item back")),
+        recommended=_only(new))
+    return Misfit(f"{now.name}: reviews in {step}", lambda changes: _set_review_step(
+        entities, step, changes.answers[question.id], changes), (question,))
+
+
+def _set_review_step(entities: list[Entity], step: str, to: str, changes: Changes) -> None:
+    from .ops import review
+
+    for entity in entities:
+        them = review.reviewers(entity)
+        mine = [r for r in them if r.step == step]
+        review._write(entity, [dataclasses.replace(r, step=to) if r in mine else r for r in them
+                               if to != DROP or r not in mine])
+        entity.save()
+        changes.note(entity.id.text, f"reviews in {step} → {to}" if to != DROP else
+                     f"reviews in {step} dropped: {', '.join(f'{r.who} {r.verdict or r.phase}' for r in mine)}")
 
 
 def _set_status(entities: list[Entity], new: Callable[[str], str], changes: Changes) -> None:
@@ -633,7 +697,7 @@ def _field_missing(config: Config, now: EntityType, spec: Field, entities: list[
     question = Question(
         f"field.{now.name}.{spec.name}",
         f"Every {now.name} needs a {spec.name} ({spec.type}), and {_count(entities, 'item')} "
-        f"({', '.join(entity.id.text for entity in entities[:3])}{', …' if len(entities) > 3 else ''}) "
+        f"({_some(entity.id.text for entity in entities)}) "
         f"{'has' if len(entities) == 1 else 'have'} none. Which value do they get?",
         options=tuple(Option(str(value)) for value in spec.enum or ()))
 
@@ -872,7 +936,7 @@ def _moved_roadmaps(config: Config, old: Config) -> Iterator[Misfit]:
         yield Misfit(f"roadmaps move to {folder}/", lambda changes: _move(config.root, moves))
 
 
-def _roadmaps(config: Config, old: Config | None) -> Iterator[Misfit]:
+def _roadmaps(config: Config, old: Config | None, store: EntityStore) -> Iterator[Misfit]:
     for name in config.roadmaps:
         roadmap = Roadmap.load(config, name)
         before = old.roadmaps.get(name) if old is not None else None
@@ -883,7 +947,7 @@ def _roadmaps(config: Config, old: Config | None) -> Iterator[Misfit]:
             continue
         new = [horizon for horizon in roadmap.spec.horizons if before and horizon not in before.horizons]
         for horizon, entries in roadmap.unknown.items():
-            yield _horizon_gone(roadmap, horizon, entries, new)
+            yield _horizon_gone(roadmap, horizon, entries, new, _needing_a_place(roadmap, entries, store))
     for gone in _roadmaps_gone(config, old):
         yield _roadmap_unreadable(config, gone) if gone.error else _roadmap_gone(config, old, gone)
 
@@ -910,14 +974,27 @@ def _roadmap_unreadable(config: Config, roadmap: Roadmap) -> Misfit:
         f"{path} cannot be read, so its items cannot move: {roadmap.error}", f"correct {path}"))
 
 
-def _horizon_gone(roadmap: Roadmap, horizon: str, entries: list[str], new: list[str]) -> Misfit:
+def _needing_a_place(roadmap: Roadmap, refs: list[str], store: EntityStore) -> list[str]:
+    """Those of `refs` that `validate` misses on the roadmap when they are not in any of its horizons."""
+    found = []
+    for entity in store:
+        threshold = roadmap.spec.requires_scheduling.get(entity.type.name)
+        if (entity.id.text in refs and entity.id.text not in roadmap and threshold is not None
+                and not entity.is_terminal and needs_placement(entity.type.workflow, entity.status, threshold)):
+            found.append(entity.id.text)
+    return found
+
+
+def _horizon_gone(roadmap: Roadmap, horizon: str, entries: list[str], new: list[str], needing: list[str]) -> Misfit:
     title = f"roadmap {roadmap.name}: {horizon} is gone"
     others = [*new, *(name for name in roadmap.spec.horizons if name not in new)]
     question = Question(
         f"horizon.{roadmap.name}.{horizon}",
         f"The roadmap {roadmap.name} has no {horizon} any more, and {_count(entries, 'item')} "
         f"{'is' if len(entries) == 1 else 'are'} in it. Where {'does it' if len(entries) == 1 else 'do they'} go?",
-        options=(*(Option(name) for name in others), Option(DROP, f"off the roadmap {roadmap.name}")),
+        options=(*(Option(name) for name in others),
+                 Option(DROP, f"off the roadmap {roadmap.name}"
+                        + (f", where validate then misses {_some(needing)}" if needing else ""))),
         recommended=_only(new))
 
     def run(changes: Changes) -> None:
