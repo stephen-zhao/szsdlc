@@ -65,8 +65,7 @@ again. An explicit `szsdlc sync` refuses instead, because there the sync is
 the whole of what was asked for.
 
 An sdlc backend is a class implementing :class:`Backend`, listed in
-:data:`BACKENDS`. The names the glossary retired still work, with a
-`DeprecationWarning`, until WI-0068 removes them.
+:data:`BACKENDS`.
 """
 
 from __future__ import annotations
@@ -81,7 +80,6 @@ import re
 import sys
 import threading
 import time
-import warnings
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -141,15 +139,7 @@ class SyncReport:
             path == left or left in path.parents for left in self.left_out)
 
 
-def _deprecated(old: str, new: str) -> None:
-    """Warn that `old` is a retired name (WI-0066), pointing at `new`."""
-    warnings.warn(f"{old} is deprecated; use {new}", DeprecationWarning, stacklevel=3)
-
-
-_UNSET: Any = object()
-
-
-@dataclass(frozen=True, init=False)
+@dataclass(frozen=True)
 class Context:
     """What an sdlc backend may need to resolve its settings."""
 
@@ -160,20 +150,6 @@ class Context:
     #: The project asset root the command ran in, which a project sdlc store
     #: dir must stay out of. None when there is not one (a store opened by path).
     project_asset_root: Path | None = None
-
-    def __init__(self, project: str, home: Path, project_asset_root: Path | None = None,
-                 *, directory: Path | None = _UNSET) -> None:
-        if directory is not _UNSET:
-            _deprecated("Context(directory=...)", "Context(project_asset_root=...)")
-            project_asset_root = directory
-        object.__setattr__(self, "project", project)
-        object.__setattr__(self, "home", home)
-        object.__setattr__(self, "project_asset_root", project_asset_root)
-
-    @property
-    def directory(self) -> Path | None:
-        _deprecated("Context.directory", "Context.project_asset_root")
-        return self.project_asset_root
 
 
 class Backend(Protocol):
@@ -280,28 +256,6 @@ class Backend(Protocol):
         Never raises; a problem goes in the report. Asking before replacing
         is the caller's business, not this method's.
         """
-
-
-class RetiredNames:
-    """The names the glossary retired, for a backend that uses the new ones.
-
-    Mixed into the built-in backends; each warns and answers with its
-    replacement. WI-0068 removes them.
-    """
-
-    @property
-    def root(self) -> Path:
-        _deprecated("Backend.root", "Backend.project_sdlc_root")
-        return self.project_sdlc_root  # type: ignore[attr-defined]
-
-    @property
-    def store(self) -> Path:
-        _deprecated("Backend.store", "Backend.project_sdlc_store_dir")
-        return self.project_sdlc_store_dir  # type: ignore[attr-defined]
-
-    def has_local_changes(self) -> bool:
-        _deprecated("Backend.has_local_changes()", "Backend.has_unsent_changes()")
-        return self.has_unsent_changes()  # type: ignore[attr-defined]
 
 
 #: Populated on first use, so importing this module costs nothing. Another
@@ -1284,29 +1238,3 @@ def warn(report: SyncReport | None) -> None:
     text = describe_problem(report)
     if text:
         print(text, file=sys.stderr)
-
-
-# ---------------------------------------------------------------------------
-# Retired names (WI-0066): each warns, then does what its replacement does.
-# WI-0068 removes them.
-# ---------------------------------------------------------------------------
-
-
-def managed(path: Path | str | None) -> Backend | None:
-    _deprecated("szsdlc.backend.managed()", "szsdlc.backend.project_sdlc_store_for()")
-    return project_sdlc_store_for(path)
-
-
-def project_root(start: Path | str | None = None) -> Path | None:
-    _deprecated("szsdlc.backend.project_root()", "szsdlc.backend.project_sdlc_root()")
-    return project_sdlc_root(start)
-
-
-def project_directory(start: Path | str | None = None) -> Path:
-    _deprecated("szsdlc.backend.project_directory()", "szsdlc.backend.project_asset_root()")
-    return project_asset_root(start)
-
-
-def _registry_path() -> Path:
-    _deprecated("szsdlc.backend._registry_path()", "szsdlc.backend._project_sdlc_stores_path()")
-    return _project_sdlc_stores_path()
