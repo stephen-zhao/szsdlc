@@ -1153,9 +1153,10 @@ with a default, or a new kind of generated file, does not.
    ones.
 
 `tests/test_migrations.py` then tries the step: up and down gives the same files,
-down from the new fixture asks, refuses or loses nothing, and the project in
-`formats/1` goes through every step and back. It fails while the fixture is
-missing.
+down from the new fixture asks, refuses or loses nothing, and the project in each
+format goes through every later step and back, reading the same before and after.
+It fails while the fixture is missing. Whether a question covers all that would
+be lost is for you and the reviewer to check.
 
 ### Where a test goes
 

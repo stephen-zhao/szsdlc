@@ -95,6 +95,8 @@ def made_up(root: Path, number: int) -> Path:
     lists = {1: ["now", "later"]}.get(number, ["now", "backlog", "someday"])
     config = CONFIG.replace("dir: work-items", f"dir: {at}").replace(
         "- now\n      - later   # one day", "\n      ".join(f"- {name}" for name in lists))
+    if number > 1:
+        config = config_text.set_version(config, number)
     files = {"/".join(CONFIG_AT): config,
              "roadmaps/roadmap.yml": "".join(f"{name}:\n  - WI-000{n}\n" for n, name in enumerate(lists, 1))}
     files |= {f"{at}/WI-000{n}-{name}/entity.md": ENTITY.format(number=n, title=name)

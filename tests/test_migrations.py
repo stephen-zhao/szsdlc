@@ -39,9 +39,9 @@ def differing(one: dict[str, object], other: dict[str, object]) -> list[str]:
 def check_up_and_down(step, root: Path) -> None:
     """`root`, in the format before the step, goes up and comes back as it was."""
     before = files(root)
-    assert not step.up(root), "up asks something of the project in formats/, which is to need no answer"
+    assert not list(step.up(root) or ()), "up asks something of the project in formats/, which is to need no answer"
     assert differing(before, files(root)), "up changes nothing of the project in formats/"
-    assert not step.down(root)
+    assert not list(step.down(root) or ())
     assert differing(before, files(root)) == []
 
 
@@ -54,12 +54,16 @@ def check_down_is_not_quiet(step, root: Path) -> None:
         assert refused.fix
         return
     if not asked:
-        assert not step.up(root)
+        assert not list(step.up(root) or ())
         assert differing(before, files(root)) == [], "down dropped this without a word"
 
 
 def check_chain(root: Path) -> None:
-    """`root`, in format 1, is read as it is, goes all the way up by `migrate`, and comes back."""
+    """`root` is read as it is, goes all the way up by `migrate`, and comes back to its own format.
+
+    Read before and after, it has to say the same: what is next and in which
+    order, who holds it, what it waits for. Only a status may have a new name.
+    """
     def call(name, **params):
         return ops.call(name, params, str(root))
 
@@ -70,15 +74,18 @@ def check_chain(root: Path) -> None:
         return {path: said for path, said in files(root).items()
                 if root.resolve() / path not in made and not path.endswith("journal.md")}
 
-    def order() -> list[str]:
-        return [row.id for row in call("next", limit=0).rows]
+    def said() -> list:
+        return [dataclasses.replace(row, status=None) for row in call("next", limit=0).rows]
 
-    before, queue = own(), order()
+    start = config_module.load(root).version
+    before, queue = own(), said()
+    assert queue and {row.kind for row in call("validate").rows if row.level == "error"} <= {
+        migrate.FINDING, "missing-generated"}
     call("migrate", apply=True)
     assert config_module.load(root).version == migrate.current()
-    assert call("validate").errors == 0 and order() == queue
-    call("migrate", apply=True, to=1)
-    assert differing(before, own()) == []
+    assert call("validate").errors == 0 and said() == queue, "read differently before and after migrating"
+    call("migrate", apply=True, to=start)
+    assert config_module.load(root).version == start and differing(before, own()) == []
 
 
 def check_numbers(steps) -> None:
@@ -114,9 +121,11 @@ def test_each_step_back_loses_nothing_without_a_word(step, project):
     check_down_is_not_quiet(step, project(step.format))
 
 
-def test_a_project_goes_all_the_way_up_and_comes_back(project):
-    root = project(1)
-    if migrate.current() == 1:
+@pytest.mark.parametrize("number", range(1, migrate.current() + 1))
+def test_a_project_goes_all_the_way_up_and_comes_back(project, number):
+    root = project(number)
+    assert config_module.load(root).version == number, "the fixture's config has to state its format"
+    if number == migrate.current():
         ops.call("render", {}, str(root))  # the chain is empty, so nothing has drawn the views
     check_chain(root)
 
@@ -130,7 +139,8 @@ def test_the_checks_pass_two_made_up_steps(tmp_path, monkeypatch):
         check_up_and_down(step, made_up(tmp_path / f"up{step.format}", step.format - 1))
         check_down_is_not_quiet(step, made_up(tmp_path / f"down{step.format}", step.format))
     monkeypatch.setattr(migrate, "STEPS", (TWO, THREE))
-    check_chain(made_up(tmp_path / "chain", 1))
+    for number in (1, 2):
+        check_chain(made_up(tmp_path / f"chain{number}", number))
 
 
 def _drops_a_list(root):
@@ -159,6 +169,22 @@ def test_a_step_back_may_refuse(tmp_path):
 def test_a_step_that_does_not_come_back_is_caught(tmp_path, wrong, said):
     with pytest.raises(AssertionError, match=said):
         check_up_and_down(dataclasses.replace(TWO, **wrong), made_up(tmp_path, 1))
+
+
+def test_a_read_that_says_something_else_is_caught(tmp_path, monkeypatch):
+    def backwards(own):
+        own["roadmaps"]["roadmap"]["horizons"].reverse()
+        return own
+    monkeypatch.setattr(migrate, "STEPS", (dataclasses.replace(TWO, read=backwards),))
+    with pytest.raises(AssertionError, match="read differently"):
+        check_chain(made_up(tmp_path, 1))
+
+
+def test_a_step_may_be_a_generator_that_asks_nothing(tmp_path):
+    def up(root):
+        TWO.up(root)
+        yield from ()
+    check_up_and_down(dataclasses.replace(TWO, up=up), made_up(tmp_path, 1))
 
 
 def test_a_gap_in_the_numbers_is_caught():
