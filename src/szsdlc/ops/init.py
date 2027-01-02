@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import atomic
 from .. import config as config_module
-from .. import migrate
+from .. import conform, migrate
 from ..config import Config
 from ..errors import BadInput, ConfigError
 from ._paths import relative
@@ -200,4 +200,6 @@ def init(params: InitParams, where: str | None) -> InitResult:
     attributes = write_gitattributes(config)
     if attributes is not None:
         created.append(attributes)
+    conform.remember(config)
+    created.append(conform.path_for(root))
     return InitResult(str(root), tuple(relative(root, path) for path in created))

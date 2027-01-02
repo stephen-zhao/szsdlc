@@ -7,10 +7,12 @@ import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .. import atomic
+from ..config import EntityType
 from ..errors import BadInput
-from ..model import create_entity
+from ..model import Entity, create_entity
 from . import _views
 from ._precondition import entity_for
 from ._project import Project
@@ -43,6 +45,18 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
             fix=f"szsdlc show {entity.id.text}",
         )
 
+    # A status that exists in both workflows is kept; otherwise the entity
+    # restarts, because a status from another workflow means nothing here.
+    status = (entity.status if entity.status in target_type.workflow.states
+              else target_type.workflow.initial)
+    child = convert_entity(project, entity, target_type, status=status)
+    _views.redraw(project)
+    return ConvertResult(child.id.text, entity.id.text, status)
+
+
+def convert_entity(project: Project, entity: Entity, target_type: EntityType, *, status: str,
+                   fields: dict[str, Any] | None = None) -> Entity:
+    """Write `entity` anew as a `target_type`, with its artifacts, and tombstone it."""
     extra = entity.folder_summary()
     if extra and not target_type.carries_artifacts:
         raise BadInput(
@@ -55,14 +69,11 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
     landing = "directory" if extra and target_type.is_dynamic_layout else None
 
     new_id = project.ids.next_id(target_type)
-    # A status that exists in both workflows is kept; otherwise the entity
-    # restarts, because a status from another workflow means nothing here.
-    status = (entity.status if entity.status in target_type.workflow.states
-              else target_type.workflow.initial)
     child = create_entity(
         project.config, project.ids, target_type,
         title=entity.title, body=entity.body, status=status,
         tags=entity.tags,
+        fields=fields,
         relations={k: (v[0] if project.config.relations[k].is_single else v)
                    for k, v in entity.relations.items()
                    if k in {r.name for r in project.config.relations_from(target_type.name)}},
@@ -84,8 +95,7 @@ def convert(params: ConvertParams, project: Project) -> ConvertResult:
             child.delete()
         raise
     entity.delete()
-    _views.redraw(project)
-    return ConvertResult(child.id.text, entity.id.text, status)
+    return child
 
 
 def _carry(artifact: Path, to: Path) -> None:

@@ -84,7 +84,7 @@ def test_a_question_is_shown_and_stops_apply(old, monkeypatch):
 def test_errors_it_would_cause_are_shown_and_cut_like_the_rest(old, monkeypatch):
     def breaks(root):
         for item in (root / "work-items").rglob("*.md"):
-            item.write_text(item.read_text().replace("status: idea", "status: nowhere"))
+            item.write_text(item.read_text().replace("title:", "tags: [5]\ntitle:"))
     monkeypatch.setattr(migrate, "STEPS", (dataclasses.replace(TWO, up=breaks),))
     lines = old("migrate", "--limit", "1")[1].splitlines()
     at = lines.index("errors it would cause, so it cannot be applied:")

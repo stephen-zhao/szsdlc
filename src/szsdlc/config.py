@@ -24,6 +24,7 @@ key and the legal values instead of a command to run.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from collections.abc import Iterable, Mapping
@@ -382,6 +383,8 @@ class Config:
     roadmaps: dict[str, RoadmapSpec]
     views: dict[str, ViewSpec]
     records: dict[str, RecordSpec]
+    #: What the project's own file says, before the defaults are merged in.
+    own: dict[str, Any] = field(default_factory=dict, repr=False)
 
     @property
     def version(self) -> int:
@@ -1242,14 +1245,8 @@ def default_config(root: Path | str = ".") -> Config:
     return build(data, Path(root).resolve())
 
 
-def load_data(root: Path) -> dict[str, Any]:
-    """Read one project's config file and merge it over the defaults.
-
-    The format number is the file's own, never the defaults': once those said
-    2, every project that does not say would claim to be in format 2.
-    """
-    from . import migrate
-
+def read_own(root: Path) -> tuple[dict[str, Any], str]:
+    """One project's config file, parsed and as text."""
     path = config_path_for(root)
     try:
         text = path.read_text(encoding="utf-8")
@@ -1273,7 +1270,22 @@ def load_data(root: Path) -> dict[str, Any]:
                           f"{type(override).__name__}.",
                           fix=f"make {path} a mapping of config sections")
 
-    return deep_merge(load_defaults(), migrate.readable(dict(override), text))
+    return dict(override), text
+
+
+def from_own(own: dict[str, Any], text: str, root: Path, source: Path) -> Config:
+    """The config that `own` makes, merged over the defaults and checked.
+
+    The format number is the project's own, never the defaults': once those said
+    2, every project that does not say would claim to be in format 2. `text` is
+    `own` as written, whose comment names the szsdlc that a newer format needs.
+    """
+    from . import migrate
+
+    data = deep_merge(load_defaults(), migrate.readable(own, text))
+    _schema_check(data, str(source))
+    check_semantics(data)
+    return dataclasses.replace(build(data, root, source), own=own)
 
 
 def root_for(start: Path | str | None = None) -> Path:
@@ -1317,8 +1329,5 @@ def load(start: Path | str | None = None) -> Config:
 
 def load_root(root: Path) -> Config:
     """The config of the project whose root is exactly `root`, whatever backend is selected."""
-    data = load_data(root)
-    source = config_path_for(root)
-    _schema_check(data, str(source))
-    check_semantics(data)
-    return build(data, root, source)
+    own, text = read_own(root)
+    return from_own(own, text, root, config_path_for(root))

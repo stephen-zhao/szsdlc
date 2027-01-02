@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .. import migrate as core
 from ..errors import MigrationUnfinished, Refused
@@ -18,6 +18,8 @@ class MigrateParams(Data):
     apply: bool = False
     #: The format to end in, older or newer. None is the one this szsdlc writes.
     to: int | None = None
+    #: Question id to answer. A question that an answer brings up comes back open.
+    answers: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -35,12 +37,27 @@ class MigrateStep(Data):
     #: The format the project is in after this step.
     to: int
     changes: tuple[MigrateChange, ...]
+    #: What it does to which item: a status set, a value dropped.
+    notes: tuple[str, ...] = ()
+    #: `format` for a step to another format, `config` for a change that the config asks for.
+    kind: str = "format"
+
+
+@dataclass(frozen=True)
+class MigrateOption(Data):
+    value: str
+    #: What it does, where its name does not say.
+    text: str
 
 
 @dataclass(frozen=True)
 class MigrateQuestion(Data):
     id: str
     text: str
+    #: The answers there are. Without any, or when it is `free`, anything is one.
+    options: tuple[MigrateOption, ...] = ()
+    recommended: str | None = None
+    free: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,7 +103,7 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
         return MigrateResult(start, to, applied=True, resumed=True, writable_by=core.older_szsdlc(to),
                              problem=_send(root, f"migrate to format {to}"))
 
-    plan = core.plan(config_module.load(where), params.to)
+    plan = core.plan(config_module.load(where), params.to, params.answers)
     if not params.apply:
         return _result(plan)
     if plan.is_empty:  # a run stopped before its last sync leaves only that to do
@@ -98,7 +115,7 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
     if problem:
         raise Refused(f"migrate: what is not sent yet has to be sent first. {problem}", fix="szsdlc sync")
     config = config_module.load(where)  # what arrived may have changed anything
-    plan = core.plan(config, params.to)
+    plan = core.plan(config, params.to, params.answers)
     if plan.is_empty:
         return _result(plan)
     if plan.questions:
@@ -110,7 +127,8 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
                       f"error{'s' if len(plan.errors) != 1 else ''}, so nothing was written. {plan.errors[0]}",
                       fix=plan.command)
     core.apply(config, plan)
-    return _result(plan, applied=True, problem=_send(root, f"migrate to format {plan.to}"))
+    return _result(plan, applied=True, problem=_send(root, f"migrate to format {plan.to}" if plan.to != plan.start
+                                                       else "migrate after a change of the config"))
 
 
 def _draw(where: str | None) -> None:
@@ -140,8 +158,12 @@ def _result(plan, *, applied: bool = False, problem: str | None = None) -> Migra
 
     return MigrateResult(
         plan.start, plan.to,
-        steps=tuple(MigrateStep(step.title, step.to, changes(step.changes)) for step in plan.steps),
+        steps=tuple(MigrateStep(step.title, step.to, changes(step.changes), step.notes, step.kind)
+                    for step in plan.steps),
         after=changes(plan.after),
-        questions=tuple(MigrateQuestion(question.id, question.text) for question in plan.questions),
+        questions=tuple(MigrateQuestion(
+            question.id, question.text,
+            tuple(MigrateOption(option.value, option.text) for option in question.options),
+            question.recommended, question.free or not question.options) for question in plan.questions),
         errors=tuple(plan.errors), applied=applied, problem=problem,
         writable_by=core.older_szsdlc(plan.to) if applied else None)

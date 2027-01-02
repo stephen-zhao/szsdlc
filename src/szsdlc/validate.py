@@ -124,8 +124,6 @@ def name_mismatches(store: EntityStore) -> list[Finding]:
 
 
 def unknown_statuses(store: EntityStore) -> list[Finding]:
-    from .workflow import way_on
-
     findings = []
     for entity in store:
         if entity.status is None or entity.status in entity.type.workflow.states:
@@ -133,7 +131,7 @@ def unknown_statuses(store: EntityStore) -> list[Finding]:
         findings.append(Finding(
             kind="unknown-status", ref=entity.id.text,
             message=f"status {entity.status!r} is not in the {entity.type.name} workflow",
-            fix=way_on(entity),
+            fix="szsdlc migrate",
         ))
     return findings
 

@@ -9,7 +9,7 @@ import shutil
 
 import pytest
 
-from szsdlc import atomic, hooks, migrate, ops
+from szsdlc import atomic, conform, hooks, migrate, ops
 from szsdlc import config as config_module
 from szsdlc.errors import BadInput, ConfigError, MigrationUnfinished, NeedsMigrating, NewerProject, Refused
 from szsdlc.migrations import Question
@@ -232,9 +232,33 @@ def test_up_and_back_down_gives_the_same_project(old, steps):
     assert [step.to for step in down.steps] == [2, 1]
     after = files(old)
     differ = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
-    assert {p for p in differ if not p.endswith("journal.md")} == {".szsdlc/config.yml"}
+    assert {p for p in differ if not p.endswith("journal.md")} == {".szsdlc/config.yml", ".szsdlc/conforms-to.yml"}
     steps()  # the older szsdlc it went back for can use it
     ops.call("capture", {"text": "works"}, str(old))
+
+
+def test_the_config_is_followed_after_the_steps_up_and_before_those_down(old, steps):
+    """Only today's format is known, so a changed config is dealt with in that one."""
+    config = old / ".szsdlc" / "config.yml"
+
+    def require(name):
+        field = f"      {name}: {{type: text, required: true, default: Main}}\n"
+        text = config.read_text()
+        config.write_text(text.replace("    fields:\n", "    fields:\n" + field) if "    fields:\n" in text
+                          else text.replace("  work_item:\n", "  work_item:\n    fields:\n" + field))
+    steps(TWO)
+    require("shop")
+    up = ops.call("migrate", {"apply": True}, str(old))
+    assert [(step.kind, step.to) for step in up.steps] == [("format", 2), ("config", 2)]
+    ops.call("log", {"ref": "WI-0001", "message": "works"}, str(old))
+    require("oven")
+    down = ops.call("migrate", {"apply": True, "to": 1}, str(old))
+    assert [(step.kind, step.to) for step in down.steps] == [("config", 2), ("format", 1)]
+    steps()  # the older szsdlc: what it fits is noted in its own format
+    loaded = config_module.load(old)
+    assert conform.remembered(loaded) == loaded.own
+    data = ops.Project(str(old)).entity("WI-0001").data
+    assert (data["shop"], data["oven"]) == ("Main", "Main")
 
 
 def test_to_a_format_in_between(old, steps):
@@ -411,11 +435,11 @@ def test_a_file_can_become_a_folder_of_its_name_and_back(old, steps):
 def test_a_second_error_of_one_item_is_new_too(old, steps):
     item = next((old / "work-items").glob("WI-0002*"))
     item = item / "entity.md" if item.is_dir() else item
-    item.write_text(item.read_text().replace("status: idea", "status: idea\nodd: 1"))
+    item.write_text(item.read_text().replace("status: idea", "status: idea\ntags: [5]"))
 
     def up(root):
         copy = root / item.relative_to(old)
-        copy.write_text(copy.read_text().replace("odd: 1", "odd: 1\nrelations: 5"))
+        copy.write_text(copy.read_text().replace("title: Two", "title: 2"))
         return TWO.up(root)
     steps(TWO)
     assert not ops.call("migrate", {}, str(old)).errors

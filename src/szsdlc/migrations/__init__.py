@@ -5,9 +5,9 @@ How to write one: `docs/reference.md`, "Changing the project format".
 
 from __future__ import annotations
 
-from ._step import Question, Step
+from ._step import Option, Question, Step
 
-__all__ = ["STEPS", "Question", "Step"]
+__all__ = ["STEPS", "Option", "Question", "Step"]
 
 #: Every step, in order: the first leads to format 2. Never changed once released.
 STEPS: tuple[Step, ...] = ()

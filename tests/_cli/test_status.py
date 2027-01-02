@@ -14,7 +14,8 @@ import textwrap
 
 import pytest
 
-from szsdlc import config as C
+from szsdlc import config as config_module
+from szsdlc import conform
 from szsdlc.cli import main
 from szsdlc.errors import EXIT_BAD_INPUT, EXIT_REFUSED
 from szsdlc.ids import IdSpace
@@ -118,15 +119,14 @@ PHASED = {"entity_types": {"work_item": {"workflow": {"initial": "groom", "state
     (None, "triaged", ["set", "WI-0001", "status=?"], "idea"),
     (None, "triaged", ["set", "WI-0001", "ready"], "idea"),
     (None, "triaged", ["schedule", "WI-0001", "--horizon", "now"], "idea"),
-    (None, "triaged", ["validate"], "idea"),
     (PHASED, "design", ["set", "WI-0001", "status=groom.finished"], "groom.finished"),
     (PHASED, "design", ["set", "WI-0001", "status=groom"], "groom.active"),
     (PHASED, "design", ["set", "WI-0001", "status=?"], "design.active"),
-    (PHASED, "design", ["validate"], "design.active"),
-    (PHASED, "triaged", ["validate"], "groom.active"),
+    (PHASED, "triaged", ["set", "WI-0001", "status=?"], "groom.active"),
 ])
 def test_the_fix_for_an_unknown_status_works(make_project, write_entity, capsys, config, status, argv, lands):
     project = make_project(config)
+    conform.remember(config_module.load(project.root))  # so it is this item that is wrong, not the config
     write_entity("work_item", 1, f"title: Widget\nstatus: {status}\nopened: 2026-08-01\n")
 
     def do(*words):

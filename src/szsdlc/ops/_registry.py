@@ -78,7 +78,7 @@ def _exclusive(run: Callable[[Any, Any], Any], loads: bool) -> Callable[[Any, An
     @functools.wraps(run)
     def alone(params: Any, project: Any) -> Any:
         from .. import backend as backend_module
-        from .. import migrate
+        from .. import conform, migrate
 
         if not loads:  # `project` is the path to start from
             with backend_module.store_lock(project):
@@ -87,7 +87,9 @@ def _exclusive(run: Callable[[Any, Any], Any], loads: bool) -> Callable[[Any, An
         with backend_module.store_lock(root):
             loaded = Project(root)
             migrate.check_writable(loaded.config)
-            return run(params, loaded)
+            result = run(params, loaded)
+            conform.remember(loaded.config)  # checked above, if it is not the one noted
+            return result
     return alone
 
 

@@ -29,12 +29,13 @@ def run(args: argparse.Namespace) -> int:
     if args.as_json:
         emit_json(result.to_dict())
     elif result.applied:
-        out(f"migrated from format {result.start} to {result.to}"
+        out((f"migrated from format {result.start} to {result.to}" if result.start != result.to
+             else "migrated: the project's files fit its config again")
             + (", finishing what had been cut short" if result.resumed else ""))
         if result.writable_by:
             out(f"This szsdlc can only read it now. One that can change it: "
                 f"uv tool install 'zhaostephen-szsdlc{result.writable_by}'")
-    elif result.start == result.to:
+    elif result.start == result.to and not result.steps and not result.questions:
         out(f"nothing to migrate: the project is in format {result.to}")
     else:
         _show(result, args.limit, to=args.to)
@@ -45,15 +46,20 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _show(result: migrate.MigrateResult, limit: int, *, to: int | None) -> None:
-    out(f"format {result.start} → {result.to}")
+    if result.start != result.to:
+        out(f"format {result.start} → {result.to}")
     for step in result.steps:
-        out(f"to format {step.to}: {step.title}")
+        out(f"to format {step.to}: {step.title}" if step.kind == "format" else f"to fit the config: {step.title}")
         _list(step.changes, limit)
+        _bounded([f"  {note}" for note in step.notes], limit)
     if result.after:
         out("then journals and views:")
         _list(result.after, limit)
     for question in result.questions:
         out(f"to answer first: {question.id}: {question.text}")
+        for option in question.options:
+            out(f"  {option.value}" + (f": {option.text}" if option.text else "")
+                + (" (recommended)" if option.value == question.recommended else ""))
     if result.errors:
         out("errors it would cause, so it cannot be applied:")
         _bounded([f"  {error}" for error in result.errors], limit)
