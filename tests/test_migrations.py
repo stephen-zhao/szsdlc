@@ -19,11 +19,13 @@ from migrations import CONFIG_AT, THREE, TWO, made_up
 from szsdlc import config as config_module
 from szsdlc import migrate, migrations, ops
 from szsdlc.errors import Refused
+from szsdlc.migrations import Ask, Option, Question, Unanswered
 
 FORMATS = Path(__file__).parent / "formats"
 
 
 CONFIG = "/".join(CONFIG_AT)
+NO_ANSWERS = Ask({})
 
 
 def files(root: Path) -> dict[str, object]:
@@ -40,9 +42,9 @@ def differing(one: dict[str, object], other: dict[str, object]) -> list[str]:
 def check_up_and_down(step, root: Path) -> None:
     """`root`, in the format before the step, goes up and comes back as it was."""
     before = files(root)
-    assert not list(step.up(root) or ()), "up asks something of the project in formats/, which is to need no answer"
+    step.up(root, NO_ANSWERS)  # a project that needs an answer to go up is not what the fixture is for
     assert differing(before, files(root)), "up changes nothing of the project in formats/"
-    assert not list(step.down(root) or ())
+    step.down(root, NO_ANSWERS)
     assert differing(before, files(root)) == []
 
 
@@ -52,22 +54,32 @@ def check_plain(step, root: Path, monkeypatch) -> None:
         patch.setattr(migrate, "STEPS", migrations.STEPS[:step.format - 2])
         ops.call("init", {"name": "plain"}, str(root))
     before = files(root)
-    assert not list(step.up(root) or ())
-    assert not list(step.down(root) or ())
+    step.up(root, NO_ANSWERS)
+    step.down(root, NO_ANSWERS)
     assert differing(before, files(root)) == []
 
 
 def check_down_is_not_quiet(step, root: Path) -> None:
-    """`root`, in the step's own format, goes down without a loss, or the step says what would be lost."""
-    before = files(root)
-    try:
-        asked = list(step.down(root) or ())
-    except Refused as refused:
-        assert refused.fix
-        return
-    if not asked:
-        assert not list(step.up(root) or ())
-        assert differing(before, files(root)) == [], "down dropped this without a word"
+    """`root`, in the step's own format, goes down without a loss, or the step says what would be lost.
+
+    When it asks, it has to do with the answers it offers.
+    """
+    answers: dict[str, str] = {}
+    while True:
+        copy = Path(shutil.copytree(root, root.with_name(f"{root.name}-{len(answers)}")))
+        try:
+            step.down(copy, Ask(answers))
+            break
+        except Refused as refused:
+            assert refused.fix
+            return
+        except Unanswered as unanswered:
+            for question in unanswered.questions:
+                assert question.options, f"{question.id} has no options, so nothing here can answer it"
+                answers[question.id] = question.recommended or question.options[0].value
+    if not answers:
+        step.up(copy, NO_ANSWERS)
+        assert differing(files(root), files(copy)) == [], "down dropped this without a word"
 
 
 def check_chain(root: Path) -> None:
@@ -160,10 +172,10 @@ def test_the_checks_pass_two_made_up_steps(tmp_path, monkeypatch):
         check_chain(made_up(tmp_path / f"chain{number}", number))
 
 
-def _drops_a_list(root):
+def _drops_a_list(root, ask):
     path = root / "roadmaps" / "roadmap.yml"
     path.write_text(path.read_text().split("someday:")[0])
-    TWO.down(root)
+    TWO.down(root, ask)
 
 
 def test_a_step_back_that_drops_something_is_caught(tmp_path):
@@ -174,14 +186,14 @@ def test_a_step_back_that_drops_something_is_caught(tmp_path):
 
 
 def test_a_step_back_may_refuse(tmp_path):
-    def refuse(root):
+    def refuse(root, ask):
         raise Refused("format 1 has no list someday.", fix="empty it first")
     check_down_is_not_quiet(dataclasses.replace(TWO, down=refuse), made_up(tmp_path, 2))
 
 
 @pytest.mark.parametrize(("wrong", "said"), [
-    ({"down": lambda root: None}, "roadmap"),
-    ({"up": lambda root: None, "down": lambda root: None}, "up changes nothing"),
+    ({"down": lambda root, ask: None}, "roadmap"),
+    ({"up": lambda root, ask: None, "down": lambda root, ask: None}, "up changes nothing"),
 ])
 def test_a_step_that_does_not_come_back_is_caught(tmp_path, wrong, said):
     with pytest.raises(AssertionError, match=said):
@@ -189,8 +201,8 @@ def test_a_step_that_does_not_come_back_is_caught(tmp_path, wrong, said):
 
 
 def test_a_step_that_brings_the_config_back_in_another_order_is_caught(tmp_path):
-    def swap(root):
-        TWO.down(root)
+    def swap(root, ask):
+        TWO.down(root, ask)
         path = root / CONFIG
         path.write_text(yaml.safe_dump(dict(reversed(yaml.safe_load(path.read_text()).items())), sort_keys=False))
     with pytest.raises(AssertionError, match="config.yml"):
@@ -200,7 +212,7 @@ def test_a_step_that_brings_the_config_back_in_another_order_is_caught(tmp_path)
 def test_a_step_that_counts_on_a_key_most_projects_do_not_have_is_caught(tmp_path, monkeypatch):
     with pytest.raises(Refused, match="is not in it"):
         check_plain(TWO, tmp_path / "counts", monkeypatch)
-    check_plain(dataclasses.replace(TWO, up=lambda root: None, down=lambda root: None), tmp_path / "does not",
+    check_plain(dataclasses.replace(TWO, up=lambda root, ask: None, down=lambda root, ask: None), tmp_path / "does not",
                 monkeypatch)
 
 
@@ -213,11 +225,20 @@ def test_a_read_that_says_something_else_is_caught(tmp_path, monkeypatch):
         check_chain(made_up(tmp_path, 1))
 
 
-def test_a_step_may_be_a_generator_that_asks_nothing(tmp_path):
-    def up(root):
-        TWO.up(root)
+def test_a_step_that_is_a_generator_does_nothing_and_is_caught(tmp_path):
+    def up(root, ask):
+        TWO.up(root, ask)
         yield from ()
-    check_up_and_down(dataclasses.replace(TWO, up=up), made_up(tmp_path, 1))
+    with pytest.raises(AssertionError, match="up changes nothing"):
+        check_up_and_down(dataclasses.replace(TWO, up=up), made_up(tmp_path, 1))
+
+
+def test_a_question_that_a_step_back_cannot_do_with_the_answer_to_is_caught(tmp_path):
+    def down(root, ask):
+        ask(Question("where", "Where?", (Option("nowhere"),)))
+        (root / "nowhere").rename(root / "there")
+    with pytest.raises(FileNotFoundError):
+        check_down_is_not_quiet(dataclasses.replace(TWO, down=down), made_up(tmp_path / "down", 2))
 
 
 def test_a_gap_in_the_numbers_is_caught():

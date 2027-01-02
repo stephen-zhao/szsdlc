@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import textwrap
 from dataclasses import dataclass, field
 
 from .. import migrate as core
-from ..errors import MigrationUnfinished, Refused
+from ..errors import BadInput, MigrationUnfinished, Refused
 from ._project import Project
 from ._registry import operation
 from ._types import Data
@@ -20,6 +21,8 @@ class MigrateParams(Data):
     to: int | None = None
     #: Question id to answer. A question that an answer brings up comes back open.
     answers: dict[str, str] = field(default_factory=dict)
+    #: Who gave them. The items' journals say so. Needed to apply any.
+    who: str | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,10 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
     """
     from .. import config as config_module
 
+    who = " ".join((params.who or "").split()) or None
+    if params.apply and params.answers and who is None:
+        raise BadInput("migrate: who gives these answers? The items' journals say who decided.",
+                       fix="szsdlc migrate --apply --who <name>, and the answers again")
     root = config_module.root_for(where)
     try:
         core.check_finished(root)
@@ -115,7 +122,7 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
     if problem:
         raise Refused(f"migrate: what is not sent yet has to be sent first. {problem}", fix="szsdlc sync")
     config = config_module.load(where)  # what arrived may have changed anything
-    plan = core.plan(config, params.to, params.answers)
+    plan = core.plan(config, params.to, params.answers, who)
     if plan.is_empty:
         return _result(plan)
     if plan.questions:
@@ -127,8 +134,15 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
                       f"error{'s' if len(plan.errors) != 1 else ''}, so nothing was written. {plan.errors[0]}",
                       fix=plan.command)
     core.apply(config, plan)
-    return _result(plan, applied=True, problem=_send(root, f"migrate to format {plan.to}" if plan.to != plan.start
-                                                       else "migrate after a change of the config"))
+    return _result(plan, applied=True, problem=_send(root, _reason(plan)))
+
+
+def _reason(plan) -> str:
+    """For the history, which also has what was decided about a file that is no item's."""
+    reason = (f"migrate to format {plan.to}" if plan.to != plan.start
+              else "migrate after a change of the config")
+    decided = "; ".join(f"{id_} = {answer}" for id_, answer in plan.decided.items())
+    return reason + (textwrap.shorten(f", with {decided}", 200, placeholder=" …") if decided else "")
 
 
 def _draw(where: str | None) -> None:

@@ -30,7 +30,7 @@ from . import config as config_module
 from .config import Config, EntityType, Field, Relation
 from .errors import BadInput, ConfigError, Refused, SzsdlcError
 from .ids import IdSpace
-from .migrations import Option, Question
+from .migrations import Ask, Option, Question, Unanswered
 from .model import Entity, EntityStore, frontmatter_schema, load_all, relayout
 from .render import YAML_BANNER
 from .roadmap import Roadmap
@@ -311,21 +311,25 @@ class _Asked(tuple):
         return made
 
 
-def open_questions(misfit: Misfit, answers: Mapping[str, str], seen: set[str]) -> list[Question]:
-    """What still has to be answered before `misfit` can run. Every question it has is added to `seen`.
+def open_questions(misfit: Misfit, ask: Ask) -> list[Question]:
+    """What still has to be answered before `misfit` can run.
 
     Raises:
         BadInput: an answer is not one of the question's options.
     """
-    asked = list(misfit.questions)
-    for question in asked:
-        question.check(answers)
-    then = getattr(misfit.questions, "then", None)
-    for question in then(answers) if then else ():
-        question.check(answers)
-        asked.append(question)
-    seen.update(question.id for question in asked)
-    return [question for question in asked if question.id not in answers]
+    unanswered = []
+    for questions in (misfit.questions, _then(misfit, ask.answers)):
+        try:
+            ask(*questions)
+        except Unanswered as exc:
+            unanswered += exc.questions
+    return unanswered
+
+
+def _then(misfit: Misfit, answers: Mapping[str, str]) -> Iterator[Question]:
+    """Made only once the first ones have been checked."""
+    if isinstance(misfit.questions, _Asked):
+        yield from misfit.questions.then(answers)
 
 
 def _both(config: Config, old: Config, was: EntityType) -> Config:

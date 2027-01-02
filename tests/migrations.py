@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from szsdlc import config_text
-from szsdlc.migrations import Question, Step
+from szsdlc.migrations import Option, Question, Step
 
 CONFIG = """\
 # Our project.
@@ -49,28 +49,33 @@ def _rename_list(root: Path, old: str, new: str) -> None:
         path.write_bytes(path.read_bytes().replace(f"\n{old}:".encode(), f"\n{new}:".encode()))
 
 
-def _later_up(root):
+def _later_up(root, ask):
     _config(root, (HORIZONS, "horizons: [now, backlog]"))
     _rename_list(root, "later", "backlog")
 
 
-def _later_down(root):
+def _later_down(root, ask):
     """Format 1 knows no list after `later`, so it asks where the items of one go."""
-    lists = yaml.safe_load((root / "roadmaps" / "roadmap.yml").read_bytes()) if (
-        root / "roadmaps" / "roadmap.yml").is_file() else {}
+    path = root / "roadmaps" / "roadmap.yml"
+    lists = yaml.safe_load(path.read_bytes()) if path.is_file() else {}
     unknown = [name for name in lists if name not in ("now", "backlog")]
+    answers = ask(*(Question(f"list.{name}", f"format 1 has no list {name}. Where do its items go?",
+                             (Option("now"), Option("backlog", "the last list, which is later in format 1")),
+                             recommended="backlog") for name in unknown))
     if unknown:
-        return [Question(name, f"format 1 has no list {name}. Where do its items go?") for name in unknown]
+        for name, to in zip(unknown, answers, strict=True):
+            lists[to] += lists.pop(name)
+        path.write_text(yaml.safe_dump(lists, sort_keys=False, indent=2), encoding="utf-8", newline="\n")
     _config(root, (HORIZONS, "horizons: [now, later]"))
     _rename_list(root, "backlog", "later")
 
 
-def _move_up(root):
+def _move_up(root, ask):
     _config(root, (DIR, "dir: items"))
     (root / "work-items").rename(root / "items")
 
 
-def _move_down(root):
+def _move_down(root, ask):
     _config(root, (DIR, "dir: work-items"))
     (root / "items").rename(root / "work-items")
 

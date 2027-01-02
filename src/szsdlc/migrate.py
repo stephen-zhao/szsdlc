@@ -28,7 +28,7 @@ import os
 import shutil
 import tempfile
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -39,7 +39,7 @@ import yaml
 
 from . import __version__, atomic, config_text
 from .errors import BadInput, InternalError, MigrationUnfinished, NeedsMigrating, NewerProject, Refused, SzsdlcError
-from .migrations import STEPS, Question
+from .migrations import STEPS, Ask, Question, Unanswered
 
 if TYPE_CHECKING:  # pragma: no cover
     from .config import Config
@@ -174,6 +174,12 @@ class Plan:
     errors: list[str] = field(default_factory=list)
     #: What was done to which item, for its journal.
     notes: dict[str, list[str]] = field(default_factory=dict)
+    #: Who gave the answers, for the journal too.
+    who: str | None = None
+    #: What the steps between formats asked, with the answers.
+    decided: dict[str, str] = field(default_factory=dict)
+    #: The items that an answer about the config was for.
+    chosen: set[str] = field(default_factory=set)
     before: dict[str, bytes] = field(default_factory=dict, repr=False)
     result: dict[str, bytes] = field(default_factory=dict, repr=False)
 
@@ -182,7 +188,8 @@ class Plan:
         return self.start == self.to and not self.steps and not self.questions
 
 
-def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | None = None) -> Plan:
+def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | None = None,
+         who: str | None = None) -> Plan:
     """Run the steps from this project's format to `to`, on a copy, and bring it in line with its config.
 
     That needs today's format, the one this szsdlc knows: it comes after the
@@ -195,9 +202,11 @@ def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | Non
     if not 1 <= to <= current():
         raise BadInput(f"--to {to}: szsdlc {__version__} knows formats 1 to {current()}.",
                        fix=f"szsdlc migrate --to {current()}")
-    made = Plan(config.version, to, command)
+    made = Plan(config.version, to, command, who=who)
+    answers = answers or {}
+    ask = Ask(answers)
     if made.is_empty and next(conform.misfits(config), None) is None:
-        _check_asked(made, answers or {}, set())
+        _check_asked(made, answers, set())
         return made
 
     with tempfile.TemporaryDirectory(prefix="szsdlc-migrate-") as folder:
@@ -209,7 +218,7 @@ def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | Non
         up = to > config.version
         in_line = conform.remembered(config) == config.own
         if config.version == current():
-            state = _bring_in_line(root, made, state, answers or {})
+            state = _bring_in_line(root, made, state, ask)
             if made.questions:
                 return made
             in_line = True
@@ -217,22 +226,29 @@ def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | Non
             if not min(config.version, to) < step.format <= max(config.version, to):
                 continue
             number = step.format if up else step.format - 1
-            made.questions = list((step.up if up else step.down)(root) or ())
-            if made.questions:  # what comes after it would be a guess
+            asked = set(ask.asked)
+            try:
+                (step.up if up else step.down)(root, ask)
+            except Unanswered as exc:  # what comes after it would be a guess
+                made.questions = exc.questions
                 return made
+            decided = {id_: answer for id_, answer in ask.asked.items() if id_ not in asked}
+            made.decided.update(decided)
             _set_number(root, number)
             state, earlier = _snapshot(root), state
-            made.steps.append(StepPlan(step.title, number, _changes(earlier, state)))
+            made.steps.append(StepPlan(step.title, number, _changes(earlier, state),
+                                       tuple(f"{id_} = {answer}" for id_, answer in decided.items())))
 
         if up and to == current():
             try:
                 _load(root)
             except SzsdlcError as exc:
                 raise _unreadable(to, exc) from exc
-            state = _bring_in_line(root, made, state, answers or {})
+            state = _bring_in_line(root, made, state, ask)
             if made.questions:
                 return made
             in_line = True
+        _check_asked(made, answers, ask.asked.keys())
         try:
             if in_line:
                 conform.remember(_load(root))
@@ -253,8 +269,7 @@ def _unreadable(to: int, exc: SzsdlcError) -> Refused:
                    fix="szsdlc validate, then correct what it finds")
 
 
-def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes],
-                   answers: Mapping[str, str]) -> dict[str, bytes]:
+def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes], ask: Ask) -> dict[str, bytes]:
     """Put right, in the copy, what does not fit the config. Questions without an answer end up in `made`.
 
     One thing at a time, and then it looks again: what is changed can be what
@@ -262,20 +277,17 @@ def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes],
     """
     from . import conform
 
-    asked: set[str] = set()
     while True:
         open_questions: dict[str, Question] = {}
         for misfit in conform.misfits(_load(root)):
-            wanted = conform.open_questions(misfit, answers, asked)
+            wanted = conform.open_questions(misfit, ask)
             if not wanted:
                 break
             open_questions.update((question.id, question) for question in wanted)
         else:
             made.questions = list(open_questions.values())
-            if not made.questions:
-                _check_asked(made, answers, asked)
             return state
-        changes = conform.Changes(answers)
+        changes = conform.Changes(ask.answers)
         try:
             misfit.run(changes)
         except SzsdlcError as exc:  # says where in the project, not where in the copy
@@ -289,9 +301,11 @@ def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes],
         made.steps.append(StepPlan(misfit.title, current(), _changes(earlier, state), notes, "config"))
         for ref, lines in changes.notes.items():
             made.notes.setdefault(ref, []).extend(lines)
+        if misfit.questions:
+            made.chosen.update(changes.notes)
 
 
-def _check_asked(made: Plan, answers: Mapping[str, str], asked: set[str]) -> None:
+def _check_asked(made: Plan, answers: Mapping[str, str], asked: Set[str]) -> None:
     unknown = sorted(answers.keys() - asked)
     if unknown:
         raise BadInput(f"migrate: {unknown[0]} is not a question of this migration.", fix=made.command)
@@ -305,13 +319,17 @@ def _finish_copy(root: Path, made: Plan, state: dict[str, bytes]) -> None:
     from .ops._project import Project
 
     project = Project(_load(root))
+    by = f", decided by {made.who}" if made.who else ""
     changed = [root / change.path for change in _changes(made.before, state)]
     for entity in project.store:
         home = entity.home
         if made.start != made.to and home is not None and any(path.is_relative_to(home) for path in changed):
-            append_journal(entity, f"Migrated from format {made.start} to {made.to}.")
+            decided = "; ".join(f"{id_} = {answer}" for id_, answer in made.decided.items())
+            append_journal(entity, f"Migrated from format {made.start} to {made.to}"
+                           + (f", with {decided}{by}." if decided else "."))
         if entity.id.text in made.notes:
-            append_journal(entity, f"After a change of the config: {'; '.join(made.notes[entity.id.text])}.")
+            append_journal(entity, f"After a change of the config: {'; '.join(made.notes[entity.id.text])}"
+                           f"{by if entity.id.text in made.chosen else ''}.")
     project.forget()
     render_module.render(project.config, project.store,
                          Graph(project.config, project.store, project.ids))

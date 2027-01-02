@@ -38,8 +38,8 @@ def change(root: Path, *edits: tuple[str, str]) -> None:
 
 
 def migrate(root: Path, apply: bool = True, **answers: str):
-    return ops.call("migrate", {"apply": apply, "answers": {k.replace("__", "."): v for k, v in answers.items()}},
-                    str(root))
+    return ops.call("migrate", {"apply": apply, "who": "pat",
+                                "answers": {k.replace("__", "."): v for k, v in answers.items()}}, str(root))
 
 
 def questions(root: Path, **answers: str) -> dict[str, tuple[list[str], str | None]]:
@@ -134,7 +134,7 @@ def test_a_renamed_step_is_one_question_and_keeps_the_phase(bakery):
     assert recommended == options[0] == "oven" and "ready" in options
     migrate(bakery, status__work_item__bake="oven")
     assert item(bakery, "WI-0001")["status"] == "oven.active"
-    assert "After a change of the config: status bake.active → oven.active." in journal(bakery, "WI-0001")
+    assert "After a change of the config: status bake.active → oven.active, decided by pat." in journal(bakery, "WI-0001")
     fits(bakery)
 
 
@@ -311,7 +311,7 @@ def test_a_field_that_is_gone_is_dropped_and_says_so(bakery):
     assert step.kind == "config" and step.notes == ("WI-0001: shop dropped; it was High Street",)
     migrate(bakery)
     assert "shop" not in item(bakery, "WI-0001")
-    assert "shop dropped; it was High Street" in journal(bakery, "WI-0001")
+    assert "config: shop dropped; it was High Street.\n" in journal(bakery, "WI-0001")
     fits(bakery)
 
 

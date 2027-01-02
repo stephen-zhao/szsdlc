@@ -555,6 +555,24 @@ link, when a record's schema is outside the project, or when templates at the
 project's root work out each other's names while they are drawn. A link inside an item
 that moves becomes an ordinary file or folder there; what it led to stays.
 
+**Questions.** What szsdlc cannot decide, it asks. The preview lists each open
+question with its options and the recommended one, and nothing is written while one
+is open. An answer can bring up another question.
+
+- **In a terminal,** `szsdlc migrate --apply` asks each in turn. Enter takes the
+  recommended answer, and Ctrl-C ends it with nothing written.
+- **Anywhere else,** give the answers with the command. `migrate --json` has the
+  questions for a program to read.
+
+```bash
+szsdlc migrate --answer status.work_item.bake=oven    # what would change then
+szsdlc migrate --apply --who mako --answers answers.yml
+```
+
+`answers.yml` has a line `<id>: <value>` for each question, and `--answer` goes before
+it. The items' journals say what was decided and by whom: `--who`, or else
+`$SZSDLC_AGENT` or, for a person, git's `user.name`.
+
 **Interrupted,** it is finished by running `szsdlc migrate --apply` again. Until
 then every command refuses, and no hook syncs, because the files are of two
 formats. A file edited in between is not written over: it is named, to be moved
@@ -1177,10 +1195,17 @@ with a default, or a new kind of generated file, does not.
    inside what is replaced goes with it. Look first whether the key is there: most
    projects leave it to the defaults. Journals, views and the format number
    are not the step's to write.
-3. **What the other format cannot say is never dropped quietly.** Return a
-   `Question` for each thing a person has to decide, or raise `Refused` and name
-   what would be lost. This is mostly for `down`. Name files as the project does:
-   the root is a temporary folder.
+3. **What the other format cannot say is never dropped quietly.** Ask about each
+   thing a person has to decide, or raise `Refused` and name what would be lost.
+   This is mostly for `down`. Name files as the project does: the root is a
+   temporary folder.
+   - `where, when = ask(Question(…), Question(…))` gives the answers back. With
+     one still open, the step ends there, and what it did is thrown away.
+   - Ask in one call what does not depend on another answer. Each call is a round
+     for whoever answers.
+   - Give options where there are any, saying what each does, and recommend one
+     if it is likely. The journal quotes the question's id and the answer, so make
+     the id say what it is about.
 4. **`read`** turns an old project's config, in memory, into what the new code
    understands, with the same meaning. It is how `list`, `next` and `context` work
    before a migration. It also pins any default that the new format changes.
@@ -1192,9 +1217,10 @@ with a default, or a new kind of generated file, does not.
    helpers that make them (`tests/conftest.py`) write the current number.
 
 `tests/test_migrations.py` then tries the step: up and down gives the same files,
-down from the new fixture asks, refuses or loses nothing, a project as `init`
-leaves it goes up and down too, and the project in each
-format goes through every later step and back, reading the same before and after.
+down from the new fixture asks, refuses or loses nothing, and does with the
+answers it offers. A project as `init` leaves it goes up and down too. The project
+in each format goes through every later step and back, reading the same before and
+after.
 It fails while the fixture is missing. Whether a question covers all that would
 be lost is for you and the reviewer to check.
 

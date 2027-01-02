@@ -7,6 +7,7 @@ import pytest
 from migrations import CONFIG, TWO
 from szsdlc import backend, migrate
 from szsdlc.hooks import stop
+from szsdlc.migrations import Ask
 
 from .conftest import git, last_commit, push_from_other, run
 
@@ -79,7 +80,7 @@ def test_with_nothing_to_migrate_the_views_are_drawn_before_they_are_sent(kept, 
 
 def test_someone_else_having_migrated_it_leaves_nothing_to_do(kept, bare, tmp_path, capsys):
     def theirs(other):
-        TWO.up(other)
+        TWO.up(other, Ask({}))
         migrate._set_number(other, 2)
     push_from_other(bare, tmp_path, theirs)
     before = commits(bare)
@@ -134,7 +135,7 @@ def test_refresh_gets_back_a_project_that_others_took_to_an_older_format(kept, b
     assert run("context") == 5
 
     def back(other):
-        TWO.down(other)
+        TWO.down(other, Ask({}))
         migrate._set_number(other, 1)
     push_from_other(bare, tmp_path, back, "back")
     assert run("refresh") == 0 and run("context") == 0

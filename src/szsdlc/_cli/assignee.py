@@ -64,21 +64,25 @@ def _git(*args: str) -> str | None:
 
 
 def who(args: argparse.Namespace) -> str:
+    """Who the command acts as; see :func:`acting_as`."""
+    verdict = f" {args.verdict}" if getattr(args, "verdict", None) else ""
+    return acting_as(args.who, args.command, f"szsdlc {args.command} {args.subcommand} {args.ref}{verdict} --who <name>")
+
+
+def acting_as(given: str | None, command: str, fix: str) -> str:
     """`--who`, else $SZSDLC_AGENT, else, for a person, git's user.name; refused with none.
 
     Never git's inside an agent's turn: every agent on a machine shares it, so
     two of them would both hold the same item (WI-0115).
     """
-    found = args.who or os.environ.get(WHO_VARIABLE)
+    found = given or os.environ.get(WHO_VARIABLE)
     if found:
         return found
-    verdict = f" {args.verdict}" if getattr(args, "verdict", None) else ""
-    fix = f"szsdlc {args.command} {args.subcommand} {args.ref}{verdict} --who <name>"
     if backend.in_claude_turn():
-        raise BadInput(f"{args.command}: inside an agent's turn, say who you are: no --who or ${WHO_VARIABLE}.", fix=fix)
+        raise BadInput(f"{command}: inside an agent's turn, say who you are: no --who or ${WHO_VARIABLE}.", fix=fix)
     found = _git("config", "user.name")
     if not found:
-        raise BadInput(f"{args.command}: no name to act as: no --who, ${WHO_VARIABLE} or git user.name.", fix=fix)
+        raise BadInput(f"{command}: no name to act as: no --who, ${WHO_VARIABLE} or git user.name.", fix=fix)
     return found
 
 
