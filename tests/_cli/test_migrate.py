@@ -164,6 +164,35 @@ def test_asked_in_a_terminal_in_rounds(asking):
     assert "with where = box; number = 12, decided by pat." in asking.journal()
 
 
+def test_a_wrong_answer_from_an_earlier_round_is_asked_again(asking, monkeypatch):
+    def up(root, ask):
+        a, b = ask(Question("a", "How many?"), Question("b", "How much?"))
+        if a == "2":
+            ask(Question("c", "Why two?"))
+        for id_, given in (("a", a), ("b", b)):
+            if not given.isdigit() or given == "2":
+                raise BadInput(f"{id_}: {given!r} is no number here.")
+        TWO.up(root, ask)
+    monkeypatch.setattr(migrate, "STEPS", (dataclasses.replace(TWO, up=up),))
+    code, out, _ = asking("--apply", typed=["2", "y", "because", "1", "3"])
+    assert code == 0 and [out.count(text) for text in ("How many?", "How much?", "Why two?")] == [2, 2, 1]
+    assert out.splitlines()[-2:] == ["  - a = 1", "  - b = 3"]
+
+
+def test_a_name_to_act_as_is_looked_for_before_anything_is_asked(asking, monkeypatch):
+    monkeypatch.delenv("SZSDLC_AGENT")
+    monkeypatch.setattr("szsdlc._cli.assignee._git", lambda *args: None)
+    code, out, err = asking("--apply", typed=["shelf"])
+    assert code == 2 and "no name to act as" in err and "Where do they go?" not in out
+    assert err.endswith("Fix: szsdlc migrate --apply --who <name>\n")
+
+
+def test_who_commits_it_themselves_is_told_what_to_say(asking):
+    out = asking("--apply", "--answer", "where=box", "--answer", "number=3")[1]
+    at = out.splitlines().index("  migrate to format 2")
+    assert out.splitlines()[at + 1:] == ["  Decided by pat:", "  - where = box", "  - number = 3"]
+
+
 def test_an_option_can_be_given_by_its_number(asking):
     assert asking("--apply", typed=["1"])[0] == 0 and asking.put() == "shelf"
 

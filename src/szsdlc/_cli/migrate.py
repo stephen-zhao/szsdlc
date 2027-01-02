@@ -52,6 +52,10 @@ def run(args: argparse.Namespace) -> int:
         if result.writable_by:
             out(f"This szsdlc can only read it now. One that can change it: "
                 f"uv tool install 'zhaostephen-szsdlc{result.writable_by}'")
+        if result.message:
+            out("For the message of your commit, as not every item has a journal:")
+            for line in filter(None, result.message.splitlines()):
+                out(f"  {line}")
     elif result.start == result.to and not result.steps and not result.questions:
         out(f"nothing to migrate: the project is in format {result.to}")
     else:
@@ -96,7 +100,8 @@ def _from_file(name: str | None) -> dict[str, str]:
 
 
 def _who(args: argparse.Namespace) -> str:
-    return acting_as(args.who, "migrate", "szsdlc migrate --apply --who <name>, and the answers again")
+    return acting_as(args.who, "migrate", "szsdlc migrate --apply --who <name>"
+                     + (", and the answers again" if args.answer or args.answers else ""))
 
 
 def _can_ask(args: argparse.Namespace) -> bool:
@@ -118,25 +123,30 @@ def _apply_asking(args: argparse.Namespace, params: migrate.MigrateParams) -> mi
 
 def _ask(args: argparse.Namespace, params: migrate.MigrateParams) -> migrate.MigrateParams:
     """`params` with an answer to every question, or as it is when none is open."""
-    answers, latest = dict(params.answers), set()
+    answers, typed, who = dict(params.answers), set(), params.who
     while True:
         try:
             plan = migrate.migrate(dataclasses.replace(params, apply=False, answers=answers), args.project)
         except BadInput as exc:  # a free answer shows only now that it is no value
-            wrong = next((id_ for id_ in latest if exc.problem.startswith(f"{id_}:")), None)
-            if wrong is None:
+            wrong = next((id_ for id_ in typed if exc.problem.startswith(f"{id_}:")), None)
+            # Another answer to one question may mean that a later one is not asked at all.
+            idle = next((id_ for id_ in typed if exc.problem.startswith(f"migrate: {id_} is not a question")), None)
+            if wrong is None and idle is None:
                 raise
-            out(one_line(exc.problem))
-            del answers[wrong]
+            if wrong is not None:
+                out(one_line(exc.problem))
+            del answers[wrong or idle]
+            typed.discard(wrong or idle)
             continue
         if not plan.questions:
             break
-        latest = {question.id for question in plan.questions}
+        who = who or _who(args)  # before anybody answers for nothing
         for question in plan.questions:
+            typed.add(question.id)
             answers[question.id] = _answer(question)
     if answers == params.answers:
         return params
-    return dataclasses.replace(params, answers=answers, who=_who(args))
+    return dataclasses.replace(params, answers=answers, who=who)
 
 
 def _answer(question: migrate.MigrateQuestion) -> str:

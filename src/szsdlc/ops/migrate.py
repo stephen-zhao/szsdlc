@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import textwrap
+import dataclasses
 from dataclasses import dataclass, field
 
 from .. import migrate as core
@@ -22,7 +22,7 @@ class MigrateParams(Data):
     to: int | None = None
     #: Question id to answer. A question that an answer brings up comes back open.
     answers: dict[str, str] = field(default_factory=dict)
-    #: Who gave them. The items' journals say so. Needed to apply any.
+    #: Who gave them. The items' journals and the commit say so. Needed to apply any.
     who: str | None = None
 
 
@@ -85,6 +85,9 @@ class MigrateResult(Data):
     #: Once applied, the szsdlc that can change the project, as a requirement
     #: like `<0.5.0`. None when it is this one.
     writable_by: str | None = None
+    #: What was decided and by whom, for the commit that holds this. None when
+    #: nothing was, or when szsdlc made the commit and it says so.
+    message: str | None = None
 
 
 @operation("migrate", params=MigrateParams, result=MigrateResult, kind="mutation", loads=False)
@@ -99,7 +102,7 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
 
     who = one_line(params.who or "") or None
     if params.apply and params.answers and who is None:
-        raise BadInput("migrate: who gives these answers? The items' journals say who decided.",
+        raise BadInput("migrate: who gives these answers? The history says who decided.",
                        fix="szsdlc migrate --apply --who <name>, and the answers again")
     root = config_module.root_for(where)
     try:
@@ -107,9 +110,9 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
     except MigrationUnfinished:
         if not params.apply:
             raise
-        start, to = core.finish(root) or (0, 0)
+        start, to, message = core.finish(root) or (0, 0, "migrate")
         return MigrateResult(start, to, applied=True, resumed=True, writable_by=core.older_szsdlc(to),
-                             problem=_send(root, f"migrate to format {to}"))
+                             problem=_send(root, message), message=_for_the_commit(root, message))
 
     plan = core.plan(config_module.load(where), params.to, params.answers)
     if not params.apply:
@@ -135,15 +138,16 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
                       f"error{'s' if len(plan.errors) != 1 else ''}, so nothing was written. {plan.errors[0]}",
                       fix=plan.command)
     core.apply(config, plan)
-    return _result(plan, applied=True, problem=_send(root, _reason(plan)))
+    return dataclasses.replace(_result(plan, applied=True, problem=_send(root, plan.message)),
+                               message=_for_the_commit(root, plan.message))
 
 
-def _reason(plan) -> str:
-    """For the history, which also has what was decided about a file that is no item's."""
-    reason = (f"migrate to format {plan.to}" if plan.to != plan.start
-              else "migrate after a change of the config")
-    decided = "; ".join(one_line(f"{id_} = {answer}") for id_, answer in plan.decided.items())
-    return reason + (textwrap.shorten(f", with {decided}", 200, placeholder=" …") if decided else "")
+def _for_the_commit(root, message: str) -> str | None:
+    """The message, when it names a decision and szsdlc makes no commit that has it."""
+    from .. import backend as backend_module
+
+    backend = backend_module.locate(root)
+    return message if "\n" in message and (backend is None or backend.type in ("workdir", "dir")) else None
 
 
 def _draw(where: str | None) -> None:

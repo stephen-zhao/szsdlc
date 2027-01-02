@@ -175,8 +175,10 @@ class Plan:
     errors: list[str] = field(default_factory=list)
     #: What was done to which item, for its journal.
     notes: dict[str, list[str]] = field(default_factory=dict)
-    #: Who gave the answers, for the journal too.
+    #: Who gave the answers, for the journals and the history.
     who: str | None = None
+    #: Every question, with its answer.
+    answered: dict[str, str] = field(default_factory=dict)
     #: What the steps between formats asked, with the answers.
     decided: dict[str, str] = field(default_factory=dict)
     #: The items that an answer about the config was for.
@@ -187,6 +189,19 @@ class Plan:
     @property
     def is_empty(self) -> bool:
         return self.start == self.to and not self.steps and not self.questions
+
+    @property
+    def message(self) -> str:
+        """For the history, where it is the one place that names every decision.
+
+        An item that an answer deletes has no journal any more, and not every
+        type has one.
+        """
+        subject = f"migrate to format {self.to}" if self.to != self.start else "migrate after a change of the config"
+        if not self.answered:
+            return subject
+        return "\n".join([subject, "", f"Decided by {one_line(self.who or 'nobody named')}:",
+                          *(one_line(f"- {id_} = {answer}") for id_, answer in self.answered.items())])
 
 
 def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | None = None,
@@ -250,6 +265,7 @@ def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | Non
                 return made
             in_line = True
         _check_asked(made, answers, ask.asked.keys())
+        made.answered = {id_: answers[id_] for id_ in ask.asked}
         try:
             if in_line:
                 conform.remember(_load(root))
@@ -590,7 +606,7 @@ def apply(config: Config, made: Plan) -> None:
     for number, path in enumerate(writes):
         atomic.write(staged / str(number), made.result[path], root=None)
     record = {"root": str(root), "start": made.start, "to": made.to, "write": writes, "remove": removes,
-              "unlink": links, "old": old}
+              "unlink": links, "old": old, "message": made.message}
     atomic.write(staged / "plan.json", json.dumps(record, indent=2).encode("utf-8"), root=None)
     shutil.rmtree(pending, ignore_errors=True)  # without a plan.json, or this would not have loaded
     os.replace(staged, pending)
@@ -615,11 +631,12 @@ def _removals(root: Path, made: Plan) -> tuple[list[str], list[str]]:
     return files, sorted(links)
 
 
-def finish(root: Path) -> tuple[int, int] | None:
+def finish(root: Path) -> tuple[int, int, str] | None:
     """Replace the project's files with a result that is waiting, and forget it.
 
     Returns:
-        The formats it led from and to, or None when nothing was waiting.
+        The formats it led from and to, and its message for the history; or
+        None when nothing was waiting.
 
     Raises:
         Refused: a file is neither what the migration started from nor what it
@@ -670,7 +687,7 @@ def finish(root: Path) -> tuple[int, int] | None:
     shutil.rmtree(done, ignore_errors=True)
     os.replace(pending, done)
     shutil.rmtree(done, ignore_errors=True)
-    return record["start"], record["to"]
+    return record["start"], record["to"], record.get("message") or f"migrate to format {record['to']}"
 
 
 def _digest(data: bytes) -> str:

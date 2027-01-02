@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import dataclasses
+import shutil
+from pathlib import Path
+
 import pytest
 
 from migrations import CONFIG, TWO
 from szsdlc import backend, migrate
 from szsdlc.hooks import stop
-from szsdlc.migrations import Ask
+from szsdlc.migrations import Ask, Question
 
 from .conftest import git, last_commit, push_from_other, run
 
@@ -139,3 +143,69 @@ def test_refresh_gets_back_a_project_that_others_took_to_an_older_format(kept, b
         migrate._set_number(other, 1)
     push_from_other(bare, tmp_path, back, "back")
     assert run("refresh") == 0 and run("context") == 0
+
+
+# -- what was decided ------------------------------------------------------
+
+
+def message(bare) -> list[str]:
+    return git("--git-dir", str(bare), "log", "-1", "--format=%B", "main").strip().splitlines()
+
+
+@pytest.fixture
+def bakery(configured, bare, tmp_path, workdir, capsys):
+    """A project with epics and recipes, which have no journal."""
+    bakery = Path(__file__).parents[1] / "formats" / "1"
+    push_from_other(bare, tmp_path, lambda other: shutil.copytree(bakery, other, dirs_exist_ok=True), "start")
+    assert run("render") == 0 and run("sync") == 0
+    path = backend.locate(workdir).project_sdlc_store_dir / ".szsdlc" / "config.yml"
+
+    def change(old, new):
+        text = path.read_text(encoding="utf-8")
+        assert old in text
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    change.text = path.read_text(encoding="utf-8")
+    return change
+
+
+EPIC = """\
+  epic:
+    workflow:
+      initial: planned
+      states:
+        open: null
+        planned: {to: [active, closed]}
+"""
+
+
+def test_the_commit_names_a_decision_about_an_item_without_a_journal(bakery, bare, capsys):
+    bakery("  recipe:\n", EPIC + "  recipe:\n")
+    bakery("      work_item: ready\n", "      work_item: ready\n      epic: planned\n")
+    assert run("migrate", "--apply", "--answer", "status.epic.open=planned", "--who", "patricia") == 0
+    assert message(bare) == ["szsdlc: migrate after a change of the config", "",
+                             "Decided by patricia:", "- status.epic.open = planned"]
+    assert "For the message of your commit" not in capsys.readouterr().out
+
+
+def test_the_commit_names_the_decision_to_delete(bakery, bare):
+    recipe = bakery.text[bakery.text.index("  recipe:\n"):bakery.text.index("relations:\n")]
+    bakery(recipe, "")
+    bakery("target_types: [recipe]", "target_types: [requirement]")
+    assert run("migrate", "--apply", "--answer", "type.recipe=-", "--who", "patricia") == 0
+    assert message(bare)[2:] == ["Decided by patricia:", "- type.recipe = -"]
+
+
+def test_the_commit_names_what_a_step_asked_also_when_it_was_cut_short(kept, bare, monkeypatch):
+    def up(root, ask):
+        ask(Question("where", "Where?"))
+        TWO.up(root, ask)
+    monkeypatch.setattr(migrate, "STEPS", (dataclasses.replace(TWO, up=up),))
+    finish = migrate.finish
+
+    def killed(root):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(migrate, "finish", killed)
+    assert run("migrate", "--apply", "--answer", "where=a\nb", "--who", "patricia") == 130
+    monkeypatch.setattr(migrate, "finish", finish)
+    assert run("migrate", "--apply") == 0
+    assert message(bare) == ["szsdlc: migrate to format 2", "", "Decided by patricia:", "- where = a b"]

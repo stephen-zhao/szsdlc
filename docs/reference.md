@@ -570,8 +570,11 @@ szsdlc migrate --apply --who mako --answers answers.yml
 ```
 
 `answers.yml` has a line `<id>: <value>` for each question, and `--answer` goes before
-it. The items' journals say what was decided and by whom: `--who`, or else
-`$SZSDLC_AGENT` or, for a person, git's `user.name`.
+it. Who decided is `--who`, or else `$SZSDLC_AGENT` or, for a person, git's
+`user.name`. The items' journals say what was decided and by whom. Not every type
+has a journal, and a deleted item has none any more, so the commit that szsdlc
+makes names every answer too. Where you make the commit yourself, `migrate` prints
+what to put in its message.
 
 **Interrupted,** it is finished by running `szsdlc migrate --apply` again. Until
 then every command refuses, and no hook syncs, because the files are of two
@@ -1209,7 +1212,7 @@ with a default, or a new kind of generated file, does not.
    - Ask in one call what does not depend on another answer. Each call is a round
      for whoever answers.
    - Give options where there are any, saying what each does, and recommend one
-     if it is likely. The journal quotes the question's id and the answer, so make
+     if it is likely. The history quotes the question's id and the answer, so make
      the id say what it is about.
 4. **`read`** turns an old project's config, in memory, into what the new code
    understands, with the same meaning. It is how `list`, `next` and `context` work
