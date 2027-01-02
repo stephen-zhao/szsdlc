@@ -25,7 +25,15 @@ entity_types:
           to: [review, dropped]
           labels: {active: baking}
         review:
-          to: [bake, done, dropped]
+          phases: [queued, active]
+          to: [rework, done, dropped]
+          holder: reviewers
+          approvals: 2
+          max_reviewers: 3
+        rework:
+          phases: [queued, active]
+          to: [review, dropped]
+          holder: author
   recipe:
     prefix: RCP
     title: Recipe

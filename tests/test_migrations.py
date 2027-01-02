@@ -27,9 +27,10 @@ CONFIG = "/".join(CONFIG_AT)
 
 
 def files(root: Path) -> dict[str, object]:
-    """Each file's content; of the config what it says, since a comment goes with the key it stands in."""
+    """Each file's content; of the config what it says, in its order: a comment goes with the key it stands in."""
     found = {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
-    return {**found, CONFIG: {**yaml.safe_load(found[CONFIG]), "version": None}}
+    said = {key: value for key, value in yaml.safe_load(found[CONFIG]).items() if key != "version"}
+    return {**found, CONFIG: yaml.safe_dump(said, sort_keys=False)}
 
 
 def differing(one: dict[str, object], other: dict[str, object]) -> list[str]:
@@ -41,6 +42,17 @@ def check_up_and_down(step, root: Path) -> None:
     before = files(root)
     assert not list(step.up(root) or ()), "up asks something of the project in formats/, which is to need no answer"
     assert differing(before, files(root)), "up changes nothing of the project in formats/"
+    assert not list(step.down(root) or ())
+    assert differing(before, files(root)) == []
+
+
+def check_plain(step, root: Path, monkeypatch) -> None:
+    """A project as `init` leaves it, where most keys come from the defaults, goes up and comes back too."""
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate, "STEPS", migrations.STEPS[:step.format - 2])
+        ops.call("init", {"name": "plain"}, str(root))
+    before = files(root)
+    assert not list(step.up(root) or ())
     assert not list(step.down(root) or ())
     assert differing(before, files(root)) == []
 
@@ -72,7 +84,7 @@ def check_chain(root: Path) -> None:
         config = config_module.load(root)
         made = [config.view_path(name) for name in config.views] + [config.record_path(name) for name in config.records]
         return {path: said for path, said in files(root).items()
-                if root.resolve() / path not in made and not path.endswith("journal.md")}
+                if root.resolve() / path not in made and not path.endswith(("journal.md", "conforms-to.yml"))}
 
     def said() -> list:
         return [dataclasses.replace(row, status=None) for row in call("next", limit=0).rows]
@@ -114,6 +126,11 @@ def test_the_formats_are_numbered_without_a_gap():
 @by_format
 def test_each_step_goes_up_and_comes_back(step, project):
     check_up_and_down(step, project(step.format - 1))
+
+
+@by_format
+def test_each_step_takes_a_project_that_leaves_most_to_the_defaults(step, tmp_path, monkeypatch):
+    check_plain(step, tmp_path, monkeypatch)
 
 
 @by_format
@@ -169,6 +186,22 @@ def test_a_step_back_may_refuse(tmp_path):
 def test_a_step_that_does_not_come_back_is_caught(tmp_path, wrong, said):
     with pytest.raises(AssertionError, match=said):
         check_up_and_down(dataclasses.replace(TWO, **wrong), made_up(tmp_path, 1))
+
+
+def test_a_step_that_brings_the_config_back_in_another_order_is_caught(tmp_path):
+    def swap(root):
+        TWO.down(root)
+        path = root / CONFIG
+        path.write_text(yaml.safe_dump(dict(reversed(yaml.safe_load(path.read_text()).items())), sort_keys=False))
+    with pytest.raises(AssertionError, match="config.yml"):
+        check_up_and_down(dataclasses.replace(TWO, down=swap), made_up(tmp_path, 1))
+
+
+def test_a_step_that_counts_on_a_key_most_projects_do_not_have_is_caught(tmp_path, monkeypatch):
+    with pytest.raises(Refused, match="is not in it"):
+        check_plain(TWO, tmp_path / "counts", monkeypatch)
+    check_plain(dataclasses.replace(TWO, up=lambda root: None, down=lambda root: None), tmp_path / "does not",
+                monkeypatch)
 
 
 def test_a_read_that_says_something_else_is_caught(tmp_path, monkeypatch):

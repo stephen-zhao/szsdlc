@@ -3,6 +3,7 @@
 now:
   - WI-0002
   - WI-0001
+  - WI-0006
 next:
   - EPIC-0001
 later:

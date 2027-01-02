@@ -569,6 +569,41 @@ saying which one can.
 Comments in the config survive. A config written as one `{ … }` has to be put on
 lines of its own first.
 
+## Changing the config
+
+Change `.szsdlc/config.yml` whenever you like. An addition, such as a status, a
+field or a type, needs nothing else. When items no longer fit, because a status
+they have is gone or their type is, every write is refused until `szsdlc migrate`
+has changed the items too. Reading still works. Putting the config back as it was
+ends it as well.
+
+`migrate` shows and applies these changes in the same way as the steps between
+formats, and in the same run:
+
+| In the config | What happens to the items |
+|---|---|
+| a status is gone | they get another: you say which. For a step with phases that is one question, and the phase stays |
+| a step has no phases any more | `bake.active` becomes `bake` |
+| a type is gone | they become items of another type, or are deleted: you say which. Links and roadmaps name the new ids |
+| a type's `dir`, `section_file` or `layout`, `paths.roadmaps` or `paths.entity_file` changed | the files move |
+| a field is gone | its values are dropped, or move to a field that is new: then you say |
+| a field is required | items without one get its `default`, or the value you give |
+| a field has another type, or other choices | the value is kept where it reads as the new type. Otherwise you give another |
+| a relation is gone, or may not lead to a type any more | the links are dropped, or move to a relation that is new: then you say |
+| a relation takes only one | where an item names several, you say which stays |
+| a horizon or roadmap is gone | its items go to another: you say which |
+| a type's `prefix` or `id.pattern` changed | refused. Ids are in commits and texts that szsdlc does not change |
+
+**Nothing goes unsaid.** The preview names every value and link that is dropped and
+every status set, and so does the item's journal, if its type keeps one. A field
+that the config never had may be a typo, so dropping it is asked about too.
+
+**`.szsdlc/conforms-to.yml`** is how szsdlc knows what changed: the config that the
+files last fitted. szsdlc writes it, and nobody else should. Keep it in git.
+
+One item that somebody broke by hand does not stop the others from writing.
+`validate` reports it, and `szsdlc migrate` mends that as well.
+
 ## Hooks
 
 The plugin wires five:
@@ -1139,7 +1174,8 @@ with a default, or a new kind of generated file, does not.
    in it: the config, items, roadmaps. Use none of szsdlc's operations, which
    will have moved on when the step is old. Change the config with
    `config_text.replace`, on the smallest key that does it, because a comment
-   inside what is replaced goes with it. Journals, views and the format number
+   inside what is replaced goes with it. Look first whether the key is there: most
+   projects leave it to the defaults. Journals, views and the format number
    are not the step's to write.
 3. **What the other format cannot say is never dropped quietly.** Return a
    `Question` for each thing a person has to decide, or raise `Refused` and name
@@ -1151,9 +1187,13 @@ with a default, or a new kind of generated file, does not.
 5. **The fixture** is `tests/formats/<format>/`: a project in the new format with
    everything that format can say, without generated files. Never change the older
    ones.
+6. **The other tests** make projects that do not say their format, which is then
+   format 1, so every write to them is refused. With the first step, let the
+   helpers that make them (`tests/conftest.py`) write the current number.
 
 `tests/test_migrations.py` then tries the step: up and down gives the same files,
-down from the new fixture asks, refuses or loses nothing, and the project in each
+down from the new fixture asks, refuses or loses nothing, a project as `init`
+leaves it goes up and down too, and the project in each
 format goes through every later step and back, reading the same before and after.
 It fails while the fixture is missing. Whether a question covers all that would
 be lost is for you and the reviewer to check.
@@ -1199,6 +1239,7 @@ Fixtures the CLI's tests share are in `tests/_cli/conftest.py`.
 | `src/szsdlc/sections.py` | The `section` layout's storage: split one shared file into entries, and write one back without disturbing its neighbours |
 | `src/szsdlc/graph.py` | Relation graph, inverse derivation, derived attributes, cycle detection |
 | `src/szsdlc/migrate.py` | The project's format: who may read and write it, and running the steps between formats on a copy |
+| `src/szsdlc/conform.py` | What in a project's files does not fit its config after that changed, and putting it right ([what it does](#changing-the-config)) |
 | `src/szsdlc/migrations/` | The steps between formats, one module each ([how to write one](#changing-the-project-format)) |
 | `src/szsdlc/config_text.py` | Changing one key of a hand-written config, comments kept |
 | `src/szsdlc/roadmap.py` | Roadmap records, horizons, placement operations |
