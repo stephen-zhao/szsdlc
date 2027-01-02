@@ -34,7 +34,7 @@ from .migrations import Ask, Option, Question, Unanswered
 from .model import Entity, EntityStore, frontmatter_schema, load_all, relayout
 from .render import YAML_BANNER
 from .roadmap import Roadmap
-from .text import slugify
+from .text import one_line, slugify
 
 FILENAME = "conforms-to.yml"
 
@@ -103,11 +103,16 @@ class Changes:
     """What is known while misfits are put right: the answers, and what happened to which item."""
 
     answers: Mapping[str, str]
+    #: The config that the files last fitted, when it is known.
+    old: Config | None = None
     #: What was done to an item, by its id as it is afterwards.
     notes: dict[str, list[str]] = field(default_factory=dict)
+    #: Ids that are no item's any more, since it was deleted or has a new one.
+    gone: set[str] = field(default_factory=set)
 
     def note(self, ref: str, line: str) -> None:
-        self.notes.setdefault(ref, []).append(line)
+        """One line of the item's journal. What it quotes may come from a file with more than one."""
+        self.notes.setdefault(ref, []).append(one_line(line))
 
 
 @dataclass(frozen=True)
@@ -164,47 +169,71 @@ def _only(names: Iterable[str]) -> str | None:
 
 def _storage(config: Config, old: Config) -> Iterator[Misfit]:
     """Items that are not read any more, or not where the config says."""
-    ids = IdSpace(old)
+    yield from _moved_roadmaps(config, old)
+    ids, now_ids = IdSpace(old), IdSpace(config)
+    found = {was.name: ids.scan(was) for was in old.entity_types.values()}
+    unread = [str(entity_id) for entries in found.values() for entity_id, _ in entries
+              if config.type_for_prefix(entity_id.prefix) is not None and not _reads(now_ids, str(entity_id))]
+    if unread:  # before anything is asked that would be for nothing
+        yield _not_read(unread)
     for was in old.entity_types.values():
-        entries = ids.scan(was)
-        if not entries:
-            continue
+        entries = found[was.name]
         # The prefix is what an item's file says of its type, so a type under
         # another name with the same prefix is the same one.
         now = config.type_for_prefix(was.prefix)
-        if now is None and was.name in config.entity_types:
+        if now is not None:
+            moves = _moves(old, was, config, now, entries)
+            if moves:
+                yield Misfit(f"{now.name}: items move to {_place(config, now)}", _mover(config.root, moves))
+            elif was.layouts != now.layouts:
+                yield from _laid_out(config, was, now)
+        elif not entries:
+            continue
+        elif was.name in config.entity_types:
             key = f"entity_types.{was.name}.prefix"
             yield Misfit(f"{was.name}: another prefix", _refuse(
                 f"{key} is now {config.entity_types[was.name].prefix}, and {_count(entries, 'item')} "
                 f"have ids with {was.prefix}. Ids are also in commits and texts, so szsdlc does not change them.",
                 _undo(key)))
-        elif now is None:
-            yield _type_gone(config, old, was, [str(entity_id) for entity_id, _ in entries])
         else:
-            yield from _moved_type(config, old, was, now, entries)
-    yield from _moved_roadmaps(config, old)
+            yield _type_gone(config, old, was, entries)
 
 
-def _moved_type(config: Config, old: Config, was: EntityType, now: EntityType,
-                entries: list[tuple[Any, Path]]) -> Iterator[Misfit]:
+def _reads(ids: IdSpace, ref: str) -> bool:
+    try:
+        ids.parse(ref)
+    except BadInput:
+        return False
+    return True
+
+
+def _place(config: Config, now: EntityType) -> str:
+    return config.dir_for(now).relative_to(config.root.resolve()).as_posix() + "/"
+
+
+def _moves(old: Config, was: EntityType, config: Config, now: EntityType,
+           entries: list[tuple[Any, Path]]) -> list[tuple[Path, Path]]:
+    """What has to be renamed, in order, so that `config` finds where `old` has the items of a type.
+
+    All at once, since the earlier config finds nothing any more after the
+    first of them.
+    """
     source, target = old.dir_for(was), config.dir_for(now)
-    if source != target:
-        names = list(dict.fromkeys(path for _, path in entries))
-        yield Misfit(f"{now.name}: items move to {now.dir}/", lambda changes: _move(
-            config.root, [(path, target / path.relative_to(source)) for path in names]))
-        return
-    if old.entity_filename != config.entity_filename:
-        files = [path / old.entity_filename for _, path in entries if (path / old.entity_filename).is_file()]
-        if files:
-            yield Misfit(f"{now.name}: items' files are called {config.entity_filename}", lambda changes: _move(
-                config.root, [(path, path.with_name(config.entity_filename)) for path in files]))
-            return
-    if now.holds_sections and was.holds_sections and now.section_file != was.section_file:
-        shared = old.section_path(was)
-        if shared.is_file():
-            yield Misfit(f"{now.name}: items are in {now.section_file}", lambda changes: _move(
-                config.root, [(shared, config.section_path(now))]))
-            return
+    shared = old.section_path(was)
+    moves = []
+    for path in dict.fromkeys(path for _, path in entries):
+        if path == shared:
+            to = target / (now.section_file if now.holds_sections else was.section_file)
+        else:
+            to = target / path.relative_to(source)
+        if to != path:
+            moves.append((path, to))
+        if path != shared and old.entity_filename != config.entity_filename and (path / old.entity_filename).is_file():
+            moves.append((to / old.entity_filename, to / config.entity_filename))
+    return moves
+
+
+def _laid_out(config: Config, was: EntityType, now: EntityType) -> Iterator[Misfit]:
     reader = _reader(config, now, was)
     wrong = [entity for entity in load_all(reader, IdSpace(reader)).of_type(now.name)
              if entity.layout not in now.layouts]
@@ -215,8 +244,13 @@ def _moved_type(config: Config, old: Config, was: EntityType, now: EntityType,
 
 def _reader(config: Config, now: EntityType, was: EntityType) -> Config:
     """`config`, finding the items of `now` in whatever layout they still are."""
-    loose = dataclasses.replace(now, layout="dynamic", section_file=was.section_file)
+    loose = dataclasses.replace(now, layout="dynamic",
+                                section_file=now.section_file if now.holds_sections else was.section_file)
     return dataclasses.replace(config, entity_types={now.name: loose})
+
+
+def _mover(root: Path, moves: Iterable[tuple[Path, Path]]) -> Callable[[Changes], None]:
+    return lambda changes: _move(root, moves)
 
 
 def _move(root: Path, moves: Iterable[tuple[Path, Path]]) -> None:
@@ -248,19 +282,28 @@ def _lay_out(reader: Config, now: EntityType, entities: list[Entity]) -> None:
 
 
 def _unread(config: Config, old: Config) -> Iterator[Misfit]:
-    """Whatever else makes an item disappear, such as another `id.pattern`."""
-    lost = sorted(str(entity_id) for entity_id in
-                  {str(i) for i in IdSpace(old).all_entries()} - {str(i) for i in IdSpace(config).all_entries()})
+    """Whatever else makes an item disappear."""
+    lost = sorted(read(old) - read(config))
     if lost:
-        yield Misfit("items that are not read any more", _refuse(
-            f"{_count(lost, 'item')} would not be read any more: {', '.join(lost[:3])}"
-            f"{', …' if len(lost) > 3 else ''}.", _undo("what was changed")))
+        yield _not_read(lost)
+
+
+def _not_read(refs: list[str]) -> Misfit:
+    return Misfit("items that are not read any more", _refuse(
+        f"{_count(refs, 'item')} would not be read any more: {', '.join(refs[:3])}"
+        f"{', …' if len(refs) > 3 else ''}.", _undo("what was changed")))
+
+
+def read(config: Config) -> set[str]:
+    """The id of every item that `config` finds."""
+    return {str(entity_id) for entity_id in IdSpace(config).all_entries()}
 
 
 # -- a type that is gone ----------------------------------------------------
 
 
-def _type_gone(config: Config, old: Config, was: EntityType, refs: list[str]) -> Misfit:
+def _type_gone(config: Config, old: Config, was: EntityType, entries: list[tuple[Any, Path]]) -> Misfit:
+    refs = [str(entity_id) for entity_id, _ in entries]
     ask = f"type.{was.name}"
     new = [name for name in config.entity_types if name not in old.entity_types]
     names = [*new, *(name for name in config.entity_types if name not in new)]
@@ -268,7 +311,9 @@ def _type_gone(config: Config, old: Config, was: EntityType, refs: list[str]) ->
         both = _both(config, old, was)
     except Refused as exc:
         return Misfit(f"type {was.name} is gone", _refuse(exc.problem, exc.fix))
-    store = load_all(both, IdSpace(both)).of_type(was.name)
+    # Where the new config would have them, had it the type.
+    moves = _moves(old, was, both, both.entity_types[was.name], entries)
+    store = load_all(old, IdSpace(old)).of_type(was.name)
     first = Question(
         ask, f"The config has no type {was.name} any more, and {_count(refs, 'item')} "
         f"({', '.join(refs[:3])}{', …' if len(refs) > 3 else ''}). What becomes of them?",
@@ -289,12 +334,14 @@ def _type_gone(config: Config, old: Config, was: EntityType, refs: list[str]) ->
 
     def run(changes: Changes) -> None:
         answer = changes.answers[ask]
+        _move(config.root, moves)
         if answer == DROP:
-            for entity in store:
+            there = load_all(both, IdSpace(both)).of_type(was.name)
+            for entity in there:
                 entity.delete()
-            _refer(config, {entity.id.text: None for entity in store}, changes)
+            _refer(config, both, {entity.id.text: None for entity in there}, changes)
             _drop_empty(both, was)
-            for entity in store:
+            for entity in there:
                 changes.note(entity.id.text, f"deleted: {entity.title}")
             return
         _convert(config, both, was, config.entity_types[answer], changes)
@@ -338,7 +385,10 @@ def _both(config: Config, old: Config, was: EntityType) -> Config:
     data["entity_types"][was.name] = copy.deepcopy(old.data["entity_types"][was.name])
     # Only worked out for views, and from a relation that may have gone with the type.
     data["entity_types"][was.name].pop("derived", None)
-    data["paths"]["entity_file"] = old.data["paths"]["entity_file"]
+    # Every link is kept while converting. Where only one may stay, that is a question of its own.
+    for name, relation in data["relations"].items():
+        if name in old.relations and not old.relations[name].is_single:
+            relation["cardinality"] = "many"
     try:
         config_module.check_semantics(data)
     except ConfigError as exc:
@@ -371,7 +421,7 @@ def _convert(config: Config, both: Config, was: EntityType, target: EntityType, 
             changes.note(child.id.text, f"{name} dropped; it was {_shown(value)}")
         for name, targets in links.items():
             changes.note(child.id.text, f"{name} dropped; it was {', '.join(targets)}")
-    _refer(config, renamed, changes, scheduled=target.schedulable)
+    _refer(config, both, renamed, changes, scheduled=target.schedulable)
     _unschedule([entity for entity in load_all(config) if entity.id.text in renamed.values() and entity.is_terminal],
                 changes)
     _drop_empty(both, was)
@@ -384,55 +434,69 @@ def _drop_empty(both: Config, was: EntityType) -> None:
         shared.unlink()
 
 
-def _refer(config: Config, renamed: Mapping[str, str | None], changes: Changes, *, scheduled: bool = True) -> None:
+def _refer(config: Config, both: Config, renamed: Mapping[str, str | None], changes: Changes, *,
+           scheduled: bool = True) -> None:
     """Make links and roadmaps name the new id, or nothing where there is None.
 
+    They may write an id in their own way, as `rcp-1`, so each is read first.
     Without `scheduled` the new ones are of a type that no roadmap takes.
     """
-    ids = {ref.lower(): new for ref, new in renamed.items()}
-    links = re.compile(r"\[\[\s*(" + "|".join(map(re.escape, renamed)) + r")\s*([|#][^\]]*)?\]\]", re.IGNORECASE)
+    changes.gone.update(renamed)
+    ids = IdSpace(both)
+
+    def named(ref: str) -> str:
+        """The id as `renamed` has it, or what is written when it is none."""
+        try:
+            return ids.parse(ref).text
+        except BadInput:
+            return ref
+
+    def new(refs: list[str]) -> list[str]:
+        found = (renamed.get(named(ref), ref) for ref in refs)
+        return list(dict.fromkeys(ref for ref in found if ref is not None))
 
     def link(match: re.Match[str]) -> str:
-        new, rest = ids[match[1].lower()], match[2] or ""
+        ref, rest = named(match[1].strip()), match[2] or ""
+        if ref not in renamed:
+            return match[0]
         # What is deleted is still a word in the sentence, but no link.
-        return f"[[{new}{rest}]]" if new else rest[1:] if rest.startswith("|") else match[1]
+        return f"[[{renamed[ref]}{rest}]]" if renamed[ref] else rest[1:] if rest.startswith("|") else match[1]
 
     for entity in load_all(config):
         changed = False
         for kind, targets in entity.relations.items():
-            new = list(dict.fromkeys(renamed.get(ref, ref) for ref in targets))
-            if new != targets:
-                kept = [ref for ref in new if ref is not None]
-                _set_links(entity, kind, kept)
-                gone = [ref for ref in targets if ref in renamed and renamed[ref] is None]
-                if gone:
-                    changes.note(entity.id.text, f"{kind} to {', '.join(gone)} dropped")
+            gone = [ref for ref in targets if named(ref) in renamed and renamed[named(ref)] is None]
+            if any(named(ref) in renamed for ref in targets):
+                _set_links(entity, kind, new(targets))
                 changed = True
+            if gone:
+                changes.note(entity.id.text, f"{kind} to {', '.join(gone)} dropped")
         for path in filter(None, map(entity.artifact_path, entity.type.artifacts)):
             if path.is_file():
                 text = path.read_bytes().decode("utf-8", errors="surrogateescape")
-                if (new_text := links.sub(link, text)) != text:
+                if (new_text := _LINK.sub(link, text)) != text:
                     atomic.write(path, new_text.encode("utf-8", errors="surrogateescape"), root=config.root)
-        body = links.sub(link, entity.body)
+        body = _LINK.sub(link, entity.body)
         if body != entity.body:
             entity.set_body(body)
             changed = True
         if changed:
             entity.save()
-    for name in config.roadmaps:
-        roadmap = Roadmap.load(config, name)
-        if roadmap.error:
-            continue
+    for roadmap in _readable_roadmaps(config, changes.old):
         before = roadmap.render()
         for entries in (*roadmap.buckets.values(), *roadmap.unknown.values()):
             if not scheduled:
                 for ref in entries:
-                    if renamed.get(ref):
-                        changes.note(renamed[ref], f"off the roadmap {name}")
-                entries[:] = [ref for ref in entries if ref not in renamed]
-            entries[:] = [ref for ref in (renamed.get(ref, ref) for ref in entries) if ref is not None]
+                    if renamed.get(named(ref)):
+                        changes.note(renamed[named(ref)], f"off the roadmap {roadmap.name}")
+                entries[:] = [ref for ref in entries if named(ref) not in renamed]
+            entries[:] = new(entries)
         if roadmap.render() != before:
             roadmap.save()
+
+
+#: A wikilink, and what it is shown as or the heading it leads to.
+_LINK = re.compile(r"\[\[([^\]|#]+)([|#][^\]]*)?\]\]")
 
 
 # -- statuses ---------------------------------------------------------------
@@ -442,7 +506,7 @@ def _statuses(config: Config, old: Config | None, store: EntityStore) -> Iterato
     for now in config.entity_types.values():
         steps: dict[str, list[Entity]] = {}
         for entity in store.of_type(now.name):
-            if entity.status and entity.status not in now.workflow.states:
+            if entity.status is not None and entity.status not in now.workflow.states:
                 steps.setdefault(entity.status.partition(".")[0], []).append(entity)
         for step, entities in steps.items():
             yield _step_gone(now, _type_before(old, now), step, entities)
@@ -455,7 +519,7 @@ def _type_before(old: Config | None, now: EntityType) -> EntityType | None:
 def _step_gone(now: EntityType, was: EntityType | None, step: str, entities: list[Entity]) -> Misfit:
     states = now.workflow.states
     phases = {entity.status.partition(".")[2] for entity in entities}
-    title = f"{now.name}: status {step}"
+    title = f"{now.name}: status {step or '(empty)'}"
     if step in states:  # it has no phases any more
         return Misfit(f"{title} has no phases now", lambda changes: _set_status(
             entities, lambda status: step, changes))
@@ -473,8 +537,8 @@ def _step_gone(now: EntityType, was: EntityType | None, step: str, entities: lis
         likely = entries[0 if held else -1]
     options.sort(key=lambda option: option.value.partition(".")[0] not in new)
     question = Question(
-        f"status.{now.name}.{step}",
-        f"The workflow of {now.name} has no {step} any more, and {_count(entities, 'item')} "
+        f"status.{now.name}.{step or 'empty'}",
+        f"The workflow of {now.name} has no {step or 'empty status'}, and {_count(entities, 'item')} "
         f"({', '.join(entity.id.text for entity in entities[:3])}{', …' if len(entities) > 3 else ''}) "
         f"{'has' if len(entities) == 1 else 'have'} it. Which status instead?",
         options=tuple(options), recommended=likely)
@@ -499,14 +563,22 @@ def _set_status(entities: list[Entity], new: Callable[[str], str], changes: Chan
 
 def _unschedule(entities: list[Entity], changes: Changes) -> None:
     """Take what is over off every roadmap, as `set` does."""
-    config = entities[0].config if entities else None
-    for name in config.roadmaps if config else ():
-        roadmap = Roadmap.load(config, name)
-        gone = [] if roadmap.error else [e.id.text for e in entities if roadmap.remove(e.id.text)]
+    for roadmap in _readable_roadmaps(entities[0].config, changes.old) if entities else ():
+        gone = [entity.id.text for entity in entities if _take_off(roadmap, entity.id.text)]
         for ref in gone:
-            changes.note(ref, f"off the roadmap {name}")
+            changes.note(ref, f"off the roadmap {roadmap.name}")
         if gone:
             roadmap.save()
+
+
+def _take_off(roadmap: Roadmap, ref: str) -> bool:
+    """Off any of its horizons, also one that the config does not have any more."""
+    found = False
+    for entries in (*roadmap.buckets.values(), *roadmap.unknown.values()):
+        while ref in entries:
+            entries.remove(ref)
+            found = True
+    return found
 
 
 # -- fields -----------------------------------------------------------------
@@ -679,7 +751,7 @@ def _parse(config: Config, now: EntityType, spec: Field, text: str, ask: str) ->
 
 
 def _shown(value: Any) -> str:
-    return ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+    return one_line(", ".join(map(str, value)) if isinstance(value, list) else str(value))
 
 
 # -- relations --------------------------------------------------------------
@@ -807,18 +879,39 @@ def _moved_roadmaps(config: Config, old: Config) -> Iterator[Misfit]:
 def _roadmaps(config: Config, old: Config | None) -> Iterator[Misfit]:
     for name in config.roadmaps:
         roadmap = Roadmap.load(config, name)
-        if roadmap.error:
-            continue  # validate says so
         before = old.roadmaps.get(name) if old is not None else None
+        if roadmap.error:
+            # validate says so. It only stands in the way when its items may have to move.
+            if before and set(before.horizons) - set(roadmap.spec.horizons):
+                yield _roadmap_unreadable(config, roadmap)
+            continue
         new = [horizon for horizon in roadmap.spec.horizons if before and horizon not in before.horizons]
         for horizon, entries in roadmap.unknown.items():
             yield _horizon_gone(roadmap, horizon, entries, new)
+    for gone in _roadmaps_gone(config, old):
+        yield _roadmap_unreadable(config, gone) if gone.error else _roadmap_gone(config, old, gone)
+
+
+def _roadmaps_gone(config: Config, old: Config | None) -> Iterator[Roadmap]:
+    """The files of roadmaps that the config does not have any more."""
     for name in old.roadmaps if old is not None else ():
-        path = config.roadmaps_dir / f"{name}.yml"
-        if name not in config.roadmaps and path.is_file():
-            gone = Roadmap.load(dataclasses.replace(config, roadmaps={name: old.roadmaps[name]}), name)
-            if not gone.error:
-                yield _roadmap_gone(config, old, gone)
+        if name not in config.roadmaps:
+            roadmap = Roadmap.load(dataclasses.replace(config, roadmaps={name: old.roadmaps[name]}), name)
+            if roadmap.path.is_file():
+                yield roadmap
+
+
+def _readable_roadmaps(config: Config, old: Config | None) -> Iterator[Roadmap]:
+    """Every roadmap there is a file of, also one that is about to go: its items may move to another."""
+    for roadmap in (*(Roadmap.load(config, name) for name in config.roadmaps), *_roadmaps_gone(config, old)):
+        if not roadmap.error:
+            yield roadmap
+
+
+def _roadmap_unreadable(config: Config, roadmap: Roadmap) -> Misfit:
+    path = roadmap.path.relative_to(config.root).as_posix()
+    return Misfit(f"roadmap {roadmap.name} cannot be read", _refuse(
+        f"{path} cannot be read, so its items cannot move: {roadmap.error}", f"correct {path}"))
 
 
 def _horizon_gone(roadmap: Roadmap, horizon: str, entries: list[str], new: list[str]) -> Misfit:

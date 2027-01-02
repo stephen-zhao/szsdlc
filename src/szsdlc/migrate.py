@@ -40,6 +40,7 @@ import yaml
 from . import __version__, atomic, config_text
 from .errors import BadInput, InternalError, MigrationUnfinished, NeedsMigrating, NewerProject, Refused, SzsdlcError
 from .migrations import STEPS, Ask, Question, Unanswered
+from .text import one_line
 
 if TYPE_CHECKING:  # pragma: no cover
     from .config import Config
@@ -277,6 +278,8 @@ def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes], ask: Ask) ->
     """
     from . import conform
 
+    config = _load(root)
+    had, gone = conform.read(conform.earlier(config) or config), set()
     while True:
         open_questions: dict[str, Question] = {}
         for misfit in conform.misfits(_load(root)):
@@ -286,8 +289,12 @@ def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes], ask: Ask) ->
             open_questions.update((question.id, question) for question in wanted)
         else:
             made.questions = list(open_questions.values())
+            if not made.questions:
+                lost = sorted(had - gone - conform.read(_load(root)))
+                if lost:
+                    raise InternalError(f"after the changes {', '.join(lost)} would not be read any more")
             return state
-        changes = conform.Changes(ask.answers)
+        changes = conform.Changes(ask.answers, conform.earlier(_load(root)))
         try:
             misfit.run(changes)
         except SzsdlcError as exc:  # says where in the project, not where in the copy
@@ -298,6 +305,7 @@ def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes], ask: Ask) ->
         if state == earlier:
             raise InternalError(f"bringing the project in line did nothing about: {misfit.title}")
         notes = tuple(f"{ref}: {line}" for ref, lines in changes.notes.items() for line in lines)
+        gone |= changes.gone
         made.steps.append(StepPlan(misfit.title, current(), _changes(earlier, state), notes, "config"))
         for ref, lines in changes.notes.items():
             made.notes.setdefault(ref, []).extend(lines)
@@ -324,7 +332,7 @@ def _finish_copy(root: Path, made: Plan, state: dict[str, bytes]) -> None:
     for entity in project.store:
         home = entity.home
         if made.start != made.to and home is not None and any(path.is_relative_to(home) for path in changed):
-            decided = "; ".join(f"{id_} = {answer}" for id_, answer in made.decided.items())
+            decided = "; ".join(one_line(f"{id_} = {answer}") for id_, answer in made.decided.items())
             append_journal(entity, f"Migrated from format {made.start} to {made.to}"
                            + (f", with {decided}{by}." if decided else "."))
         if entity.id.text in made.notes:

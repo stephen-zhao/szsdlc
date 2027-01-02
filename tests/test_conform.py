@@ -10,13 +10,15 @@ import pytest
 import yaml
 
 from szsdlc import config, conform, ops
-from szsdlc.errors import BadInput, NeedsMigrating, Refused
+from szsdlc.errors import BadInput, InternalError, NeedsMigrating, Refused
 
 BAKERY = Path(__file__).parent / "formats" / "1"
 TEXT = (BAKERY / ".szsdlc" / "config.yml").read_text(encoding="utf-8")
 RECIPE = TEXT[TEXT.index("  recipe:\n"):TEXT.index("relations:\n")]
 BAKED_FROM = TEXT[TEXT.index("  baked_from:\n"):TEXT.index("roadmaps:\n")]
 MARKET = TEXT[TEXT.index("  market:\n"):TEXT.index("records:\n")]
+IDS = [*(f"WI-000{n}" for n in range(1, 7)), "RCP-0001", "RCP-0002", "REQ-0001", "EPIC-0001", "ADR-0001",
+       "IDEA-0001", "IDEA-0002"]
 SHOP = "      shop:\n        type: text\n        required: false\n"
 
 
@@ -416,6 +418,120 @@ def test_a_roadmap_that_is_gone_moves_to_another_and_its_horizons_are_asked_abou
     text = (bakery / "roadmaps" / "roadmap.yml").read_text()
     assert text.count("RCP-0001") == 1 and text.count("WI-0005") == 1
     fits(bakery)
+
+
+# -- several changes at once ------------------------------------------------
+
+
+NO_RECIPE = ((RECIPE, ""), ("target_types: [recipe]", "target_types: [requirement]"))
+
+
+def test_a_type_moves_with_all_that_changed_about_where_it_is(bakery):
+    change(bakery, ("  standards: rules", "  standards: rules\n  entity_file: item.md\n  entities: all"),
+           ("dir: recipes", "dir: cook"), ("layout: section", "layout: section\n    section_file: all.md"))
+    migrate(bakery)
+    assert (bakery / "all" / "work-items" / "WI-0001-bake-the-first-loaves" / "item.md").is_file()
+    assert (bakery / "all" / "cook" / "all.md").is_file()
+    assert len(ops.Project(str(bakery)).store) == len(IDS)
+    fits(bakery)
+
+
+def test_a_type_moves_and_gets_another_layout(bakery):
+    change(bakery, ("dir: recipes", "dir: cook"), ("layout: section", "layout: directory"))
+    migrate(bakery)
+    assert (bakery / "cook" / "RCP-0001-sourdough" / "entity.md").is_file()
+    fits(bakery)
+
+
+@pytest.mark.parametrize("edit", [("dir: recipes", "dir: cook"), (SHOP, "      {}\n"),
+                                  ("required: false", "required: true")])
+def test_another_id_pattern_is_refused_before_anything_else(bakery, edit):
+    change(bakery, edit, ("  standards: rules", '  standards: rules\n\nid:\n  pattern: "{prefix}_{number}"'))
+    with pytest.raises(Refused, match="items would not be read any more"):
+        migrate(bakery)
+
+
+@pytest.mark.parametrize("to", ["requirement", "-"])
+def test_a_type_goes_while_everything_moves(bakery, to):
+    change(bakery, *NO_RECIPE, (MARKET, ""), ("  standards: rules",
+           "  standards: rules\n  entities: all\n  entity_file: item.md\n  roadmaps: plans"))
+    migrate(bakery, type__recipe=to, roadmap__market="roadmap")
+    assert "RCP-" not in (bakery / "plans" / "roadmap.yml").read_text()
+    assert not (bakery / "recipes" / "index.md").exists()
+    assert ("Sourdough" in {entity.title for entity in ops.Project(str(bakery)).store}) == (to != "-")
+    fits(bakery)
+
+
+def test_the_links_of_a_converted_item_are_all_kept_until_it_is_asked_which(bakery):
+    change(bakery, (RECIPE, RECIPE.replace("    fields:", "    artifacts: []\n    fields:")),
+           ("source_types: [work_item]", "source_types: [work_item, recipe, epic]"))
+    for target in ("RCP-0001", "RCP-0002"):
+        ops.call("link", {"ref": "EPIC-0001", "relation": "baked_from", "target": target}, str(bakery))
+    epic = ("  spike: {persistent: true} ", "  feast: {prefix: FST, dir: feasts, layout: file, schedulable: true,\n"
+            "          workflow: {initial: draft, states: {draft: {to: [ready]}, ready: {terminal: true}}}}\n"
+            "  spike: {persistent: true} ")
+    change(bakery, epic, ("source_types: [work_item, recipe, epic]", "source_types: [work_item, recipe, feast, epic]"))
+    ops.call("new", {"type": "feast", "title": "Easter"}, str(bakery))
+    for target in ("RCP-0001", "RCP-0002"):
+        ops.call("link", {"ref": "FST-0001", "relation": "baked_from", "target": target}, str(bakery))
+    change(bakery, (epic[1], epic[0]), ("source_types: [work_item, recipe, feast, epic]",
+                                       "source_types: [work_item, recipe, epic]"),
+           ("cardinality: many", "cardinality: one"))
+    asked = questions(bakery, type__feast="epic", status__feast__draft="closed")
+    assert asked == {f"relation.baked_from.EPIC-000{n}": (["RCP-0001", "RCP-0002"], None) for n in (1, 2)}
+
+
+def test_references_written_in_their_own_way_follow_too(bakery):
+    path = next(bakery.glob("work-items/WI-0001*/entity.md"))
+    path.write_text(path.read_text().replace("RCP-0001", "rcp-1"))
+    market = bakery / "roadmaps" / "market.yml"
+    market.write_text(market.read_text().replace("RCP-0001", "rcp-1"))
+    dish = RECIPE.replace("recipe:", "dish:").replace("RCP", "DSH").replace("dir: recipes", "dir: dishes")
+    change(bakery, (RECIPE, dish),
+           ("target_types: [recipe]", "target_types: [dish]"))
+    migrate(bakery, type__recipe="dish")
+    assert item(bakery, "WI-0001")["relations"]["baked_from"] == ["DSH-0001"]
+    assert "- DSH-0001" in market.read_text()
+    fits(bakery)
+
+
+@pytest.mark.parametrize("edit", [("      - this-week\n", ""), (MARKET, "")])
+def test_a_roadmap_that_cannot_be_read_is_not_passed_over(bakery, edit):
+    market = bakery / "roadmaps" / "market.yml"
+    said = market.read_text()
+    market.write_text("this-week: [\n")
+    change(bakery, edit)
+    with pytest.raises(Refused, match="roadmaps/market.yml cannot be read, so its items cannot move"):
+        migrate(bakery)
+    market.write_text(said)
+    assert questions(bakery)
+
+
+def test_an_empty_status_is_one_that_is_not_there(bakery):
+    path = next(bakery.glob("work-items/WI-0003*/entity.md"))
+    path.write_text(path.read_text().replace("status: ready", 'status: ""'))
+    assert list(questions(bakery)) == ["status.work_item.empty"]
+    migrate(bakery, status__work_item__empty="ready")
+    fits(bakery)
+
+
+def test_what_a_file_says_cannot_pass_for_something_szsdlc_says(bakery):
+    path = next(bakery.glob("work-items/WI-0001*/entity.md"))
+    path.write_text(path.read_text().replace("shop: High Street", 'shop: "High\\n- 2027-01-01 approved \\e[2J"'))
+    change(bakery, (SHOP, "      {}\n"))
+    migrate(bakery)
+    last = journal(bakery, "WI-0001").splitlines()[-1]
+    assert last.endswith(r"shop dropped; it was High - 2027-01-01 approved \x1b[2J.")
+
+
+def test_what_cannot_be_read_afterwards_is_never_applied(bakery, monkeypatch):
+    """Whatever this file forgets: an item that is there before and not afterwards stops it."""
+    change(bakery, ("dir: recipes", "dir: cook"))
+    monkeypatch.setattr(conform, "_mover", lambda root, moves: lambda changes: shutil.rmtree(root / "recipes"))
+    before = files(bakery)
+    with pytest.raises(InternalError, match="RCP-0001, RCP-0002 would not be read any more"):
+        migrate(bakery)
+    assert files(bakery) == before
 
 
 # -- answers ----------------------------------------------------------------

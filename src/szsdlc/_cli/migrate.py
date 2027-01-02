@@ -13,6 +13,7 @@ import yaml
 from .. import backend
 from ..errors import BadInput, Refused
 from ..ops import migrate
+from ..text import one_line
 from .assignee import acting_as
 from ._output import bound_note, emit_json, out
 from ._parser import DEFAULT_LIMIT
@@ -125,7 +126,7 @@ def _ask(args: argparse.Namespace, params: migrate.MigrateParams) -> migrate.Mig
             wrong = next((id_ for id_ in latest if exc.problem.startswith(f"{id_}:")), None)
             if wrong is None:
                 raise
-            out(exc.problem)
+            out(one_line(exc.problem))
             del answers[wrong]
             continue
         if not plan.questions:
@@ -142,10 +143,10 @@ def _answer(question: migrate.MigrateQuestion) -> str:
     values = [option.value for option in question.options]
     numbered = not any(value.isdigit() for value in values)  # else a number would be two answers
     out("")
-    out(question.text)
+    out(one_line(question.text))
     for number, option in enumerate(question.options, 1):
         out(f"  {f'{number}  ' if numbered else ''}{_described(question, option)}")
-    prompt = f"Answer [{question.recommended}]: " if question.recommended else "Answer: "
+    prompt = f"Answer [{one_line(question.recommended)}]: " if question.recommended else "Answer: "
     while True:
         try:
             given = input(prompt).strip() or question.recommended or ""
@@ -158,11 +159,11 @@ def _answer(question: migrate.MigrateQuestion) -> str:
             return values[int(given) - 1]
         if given and question.free:
             return given
-        out("One of these, please: " + ", ".join(values) if values else "An answer is needed.")
+        out("One of these, please: " + one_line(", ".join(values)) if values else "An answer is needed.")
 
 
 def _described(question: migrate.MigrateQuestion, option: migrate.MigrateOption) -> str:
-    return (option.value + (f": {option.text}" if option.text else "")
+    return (one_line(option.value + (f": {option.text}" if option.text else ""))
             + (" (recommended)" if option.value == question.recommended else ""))
 
 
@@ -186,21 +187,21 @@ def _show(result: migrate.MigrateResult, args: argparse.Namespace) -> None:
     if result.start != result.to:
         out(f"format {result.start} → {result.to}")
     for step in result.steps:
-        out(f"to format {step.to}: {step.title}" if step.kind == "format" else f"to fit the config: {step.title}")
+        out((f"to format {step.to}: " if step.kind == "format" else "to fit the config: ") + one_line(step.title))
         _list(step.changes, limit)
-        _bounded([f"  {note}" for note in step.notes], limit)
+        _bounded([f"  {one_line(note)}" for note in step.notes], limit)
     if result.after:
         out("then journals and views:")
         _list(result.after, limit)
     for question in result.questions:
-        out(f"to answer first: {question.id}: {question.text}")
+        out(f"to answer first: {one_line(question.id)}: {one_line(question.text)}")
         for option in question.options:
             out(f"  {_described(question, option)}")
     if result.questions:
         out("Answer with --answer <id>=<value>, or in a terminal when asked: " + _command(args))
     if result.errors:
         out("errors it would cause, so it cannot be applied:")
-        _bounded([f"  {error}" for error in result.errors], limit)
+        _bounded([f"  {one_line(error)}" for error in result.errors], limit)
     if not result.questions and not result.errors:
         out(f"Nothing is written yet. Once the others have sent their changes: {_command(args)}")
 

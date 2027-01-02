@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from .. import migrate as core
 from ..errors import BadInput, MigrationUnfinished, Refused
+from ..text import one_line
 from ._project import Project
 from ._registry import operation
 from ._types import Data
@@ -96,7 +97,7 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
     """
     from .. import config as config_module
 
-    who = " ".join((params.who or "").split()) or None
+    who = one_line(params.who or "") or None
     if params.apply and params.answers and who is None:
         raise BadInput("migrate: who gives these answers? The items' journals say who decided.",
                        fix="szsdlc migrate --apply --who <name>, and the answers again")
@@ -127,7 +128,7 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
         return _result(plan)
     if plan.questions:
         raise Refused(f"migrate: {len(plan.questions)} to answer first: "
-                      + "; ".join(f"{question.id}: {question.text}" for question in plan.questions),
+                      + "; ".join(one_line(f"{question.id}: {question.text}") for question in plan.questions),
                       fix=plan.command)
     if plan.errors:
         raise Refused(f"migrate: the result would have {len(plan.errors)} new "
@@ -141,7 +142,7 @@ def _reason(plan) -> str:
     """For the history, which also has what was decided about a file that is no item's."""
     reason = (f"migrate to format {plan.to}" if plan.to != plan.start
               else "migrate after a change of the config")
-    decided = "; ".join(f"{id_} = {answer}" for id_, answer in plan.decided.items())
+    decided = "; ".join(one_line(f"{id_} = {answer}") for id_, answer in plan.decided.items())
     return reason + (textwrap.shorten(f", with {decided}", 200, placeholder=" …") if decided else "")
 
 
