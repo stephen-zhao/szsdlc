@@ -601,6 +601,7 @@ formats, and in the same run:
 | In the config | What happens to the items |
 |---|---|
 | a status is gone | they get another: you say which. For a step with phases that is one question, and the phase stays |
+| a step of reviewers has another name | reviews in it go to the new one, also those of items that are past it: approvals still count, and reviewers keep their place |
 | a step has no phases any more | `bake.active` becomes `bake` |
 | a type is gone | they become items of another type, or are deleted: you say which. Links and roadmaps name the new ids |
 | a type's `dir`, `section_file` or `layout`, `paths.roadmaps` or `paths.entity_file` changed | the files move |
@@ -617,7 +618,11 @@ every status set, and so does the item's journal, if its type keeps one. A field
 that the config never had may be a typo, so dropping it is asked about too.
 
 **`.szsdlc/conforms-to.yml`** is how szsdlc knows what changed: the config that the
-files last fitted. szsdlc writes it, and nobody else should. Keep it in git.
+files last fitted. szsdlc writes it, and nobody else should. Keep it in git. A
+project that does not have it yet gets it with the first write, so write once, for
+example with `szsdlc render`, before you change the config: without it nobody
+notices that a type is gone. While it cannot be read, as after a merge with
+conflicts, every write is refused.
 
 One item that somebody broke by hand does not stop the others from writing.
 `validate` reports it, and `szsdlc migrate` mends that as well.
