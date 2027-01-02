@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from ..ops import migrate
+from ..text import one_line
 from ._output import bound_note, emit_json, out
 from ._parser import DEFAULT_LIMIT
 
@@ -49,20 +50,20 @@ def _show(result: migrate.MigrateResult, limit: int, *, to: int | None) -> None:
     if result.start != result.to:
         out(f"format {result.start} → {result.to}")
     for step in result.steps:
-        out(f"to format {step.to}: {step.title}" if step.kind == "format" else f"to fit the config: {step.title}")
+        out((f"to format {step.to}: " if step.kind == "format" else "to fit the config: ") + one_line(step.title))
         _list(step.changes, limit)
-        _bounded([f"  {note}" for note in step.notes], limit)
+        _bounded([f"  {one_line(note)}" for note in step.notes], limit)
     if result.after:
         out("then journals and views:")
         _list(result.after, limit)
     for question in result.questions:
-        out(f"to answer first: {question.id}: {question.text}")
+        out(f"to answer first: {one_line(question.id)}: {one_line(question.text)}")
         for option in question.options:
-            out(f"  {option.value}" + (f": {option.text}" if option.text else "")
+            out("  " + one_line(f"{option.value}" + (f": {option.text}" if option.text else ""))
                 + (" (recommended)" if option.value == question.recommended else ""))
     if result.errors:
         out("errors it would cause, so it cannot be applied:")
-        _bounded([f"  {error}" for error in result.errors], limit)
+        _bounded([f"  {one_line(error)}" for error in result.errors], limit)
     if not result.questions and not result.errors:
         out("Nothing is written yet. Once the others have sent their changes: szsdlc migrate --apply"
             + ("" if to is None else f" --to {to}"))

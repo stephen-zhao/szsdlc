@@ -263,6 +263,8 @@ def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes],
     from . import conform
 
     asked: set[str] = set()
+    config = _load(root)
+    had, gone = conform.read(conform.earlier(config) or config), set()
     while True:
         open_questions: dict[str, Question] = {}
         for misfit in conform.misfits(_load(root)):
@@ -274,8 +276,11 @@ def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes],
             made.questions = list(open_questions.values())
             if not made.questions:
                 _check_asked(made, answers, asked)
+                lost = sorted(had - gone - conform.read(_load(root)))
+                if lost:
+                    raise InternalError(f"after the changes {', '.join(lost)} would not be read any more")
             return state
-        changes = conform.Changes(answers)
+        changes = conform.Changes(answers, conform.earlier(_load(root)))
         try:
             misfit.run(changes)
         except SzsdlcError as exc:  # says where in the project, not where in the copy
@@ -286,6 +291,7 @@ def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes],
         if state == earlier:
             raise InternalError(f"bringing the project in line did nothing about: {misfit.title}")
         notes = tuple(f"{ref}: {line}" for ref, lines in changes.notes.items() for line in lines)
+        gone |= changes.gone
         made.steps.append(StepPlan(misfit.title, current(), _changes(earlier, state), notes, "config"))
         for ref, lines in changes.notes.items():
             made.notes.setdefault(ref, []).extend(lines)

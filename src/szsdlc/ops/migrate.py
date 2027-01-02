@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from .. import migrate as core
 from ..errors import MigrationUnfinished, Refused
+from ..text import one_line
 from ._project import Project
 from ._registry import operation
 from ._types import Data
@@ -120,7 +121,7 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
         return _result(plan)
     if plan.questions:
         raise Refused(f"migrate: {len(plan.questions)} to answer first: "
-                      + "; ".join(f"{question.id}: {question.text}" for question in plan.questions),
+                      + "; ".join(one_line(f"{question.id}: {question.text}") for question in plan.questions),
                       fix=plan.command)
     if plan.errors:
         raise Refused(f"migrate: the result would have {len(plan.errors)} new "
