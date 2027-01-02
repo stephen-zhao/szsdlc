@@ -351,7 +351,7 @@ def test_a_field_of_another_type_keeps_what_can_be_read_so(bakery):
     path.write_text(path.read_text().replace("status:", 'shop: "12"\nstatus:'))
     change(bakery, ("        type: text\n", "        type: integer\n"))
     assert questions(bakery) == {"field.work_item.shop.high-street": (["-"], None)}
-    with pytest.raises(BadInput, match="'seven' is no value for shop, which takes a integer"):
+    with pytest.raises(BadInput, match="'seven' is no value for shop, which is of type integer"):
         migrate(bakery, **{"field__work_item__shop__high-street": "seven"})
     migrate(bakery, **{"field__work_item__shop__high-street": "7"})
     assert [item(bakery, f"WI-000{n}")["shop"] for n in (1, 3)] == [7, 12]

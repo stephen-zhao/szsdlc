@@ -745,8 +745,8 @@ def _parse(config: Config, now: EntityType, spec: Field, text: str, ask: str) ->
     value = next((value for value in spec.enum or () if str(value) == text), None)
     value = _read(spec, text) if value is None else value
     if value is None or value == "" or not _allowed(config, now, spec, value):
-        raise BadInput(f"{ask}: {text!r} is no value for {spec.name}, which takes a {spec.type}.",
-                       fix=f"answer {ask} with a {spec.type}")
+        raise BadInput(f"{ask}: {text!r} is no value for {spec.name}, which is of type {spec.type}.",
+                       fix=f"answer {ask} with a value of type {spec.type}")
     return value
 
 
