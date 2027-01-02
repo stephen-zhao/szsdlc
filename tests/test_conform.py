@@ -160,6 +160,7 @@ def test_a_removed_type_is_converted_with_all_that_names_it(bakery):
     change(bakery, (RECIPE, ""), ("target_types: [recipe]", "target_types: [requirement]"))
     note = next(bakery.glob("work-items/WI-0002*/entity.md"))
     note.write_text(note.read_text() + "\nSee [[RCP-0001]].\n")
+    (note.parent / "plan.md").write_text("As [[rcp-0001|the loaf]] and [[RCP-0002#Crust]] say.\n")
     options, recommended = questions(bakery)["type.recipe"]
     assert recommended is None and options[-1] == "-" and "requirement" in options
     assert questions(bakery, type__recipe="epic") == {  # an epic has no draft
@@ -169,6 +170,8 @@ def test_a_removed_type_is_converted_with_all_that_names_it(bakery):
     assert item(bakery, "WI-0001")["relations"]["baked_from"] == [was["Sourdough"]]
     assert "this-week: []" in (bakery / "roadmaps" / "market.yml").read_text()  # a requirement is not scheduled
     assert f"[[{was['Sourdough']}]]" in note.read_text()
+    assert (note.parent / "plan.md").read_text() == (
+        f"As [[{was['Sourdough']}|the loaf]] and [[{was['Rye']}#Crust]] say.\n")
     assert str(item(bakery, was["Sourdough"])["opened"]) == "2027-01-02"
     assert not (bakery / "recipes" / "index.md").exists()
     fits(bakery)
@@ -193,12 +196,39 @@ def test_an_item_that_ends_with_its_new_status_leaves_the_roadmaps(bakery):
 
 def test_a_removed_type_can_be_deleted(bakery):
     change(bakery, (RECIPE, ""), ("target_types: [recipe]", "target_types: [requirement]"))
+    text = next(bakery.glob("work-items/WI-0002*")) / "plan.md"
+    text.write_text("As [[RCP-0001|the loaf]], not [[RCP-0002]].\n")
     plan = migrate(bakery, apply=False, type__recipe="-")
     assert any("deleted: Sourdough" in note for note in plan.steps[0].notes)
     migrate(bakery, type__recipe="-")
     assert "baked_from" not in item(bakery, "WI-0001")["relations"]
     assert "baked_from to RCP-0001 dropped" in journal(bakery, "WI-0001")
+    assert text.read_text() == "As the loaf, not RCP-0002.\n"
     fits(bakery)
+
+
+def test_a_type_can_go_together_with_the_relation_it_was_about(bakery):
+    """`requirement` counts what implements it, and that relation is of no use without it."""
+    change(bakery, ("  spike: {persistent: true} ", "  requirement: null\n  spike: {persistent: true} "),
+           ("relations:\n", "relations:\n  implements: null\n" + "".join(
+               f"  {name}: {{source_types: [work_item, epic, decision], target_types: [{target}]}}\n"
+               for name, target in (
+                   ("refined_from", "idea"), ("supersedes", "decision"), ("informed_by", "spike, decision")))))
+    migrate(bakery, type__requirement="epic", status__requirement__approved="closed")
+    assert not list(bakery.glob("requirements/*.md"))
+    fits(bakery)
+
+
+def test_files_that_the_new_type_has_no_place_for_are_named_where_they_are(bakery):
+    baking = ("  baking: {prefix: BAK, dir: baking, layout: directory, artifacts: [plan.md],\n"
+              "           workflow: {initial: draft, states: {draft: {to: [ready]}, ready: {terminal: true}}}}\n")
+    change(bakery, (RECIPE, baking), ("target_types: [recipe]", "target_types: [baking]"))
+    migrate(bakery, type__recipe="baking")
+    (next(bakery.glob("baking/BAK-0001*")) / "plan.md").write_text("# Plan\n")
+    change(bakery, (baking, ""), ("target_types: [baking]", "target_types: [requirement]"))
+    with pytest.raises(BadInput, match="nowhere to put an artifact, but BAK-0001 carries plan.md") as refused:
+        migrate(bakery, type__baking="requirement")
+    assert refused.value.fix.startswith("move or remove those artifacts from baking/BAK-0001")
 
 
 def test_a_type_under_another_name_with_the_same_prefix_is_the_same(bakery):

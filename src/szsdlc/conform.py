@@ -332,6 +332,8 @@ def _both(config: Config, old: Config, was: EntityType) -> Config:
     """`config` with a type of the earlier one added back."""
     data = copy.deepcopy(config.data)
     data["entity_types"][was.name] = copy.deepcopy(old.data["entity_types"][was.name])
+    # Only worked out for views, and from a relation that may have gone with the type.
+    data["entity_types"][was.name].pop("derived", None)
     data["paths"]["entity_file"] = old.data["paths"]["entity_file"]
     try:
         config_module.check_semantics(data)
@@ -383,7 +385,14 @@ def _refer(config: Config, renamed: Mapping[str, str | None], changes: Changes, 
 
     Without `scheduled` the new ones are of a type that no roadmap takes.
     """
-    links = re.compile(r"\[\[(" + "|".join(map(re.escape, renamed)) + r")(?=[\]|#])")
+    ids = {ref.lower(): new for ref, new in renamed.items()}
+    links = re.compile(r"\[\[\s*(" + "|".join(map(re.escape, renamed)) + r")\s*([|#][^\]]*)?\]\]", re.IGNORECASE)
+
+    def link(match: re.Match[str]) -> str:
+        new, rest = ids[match[1].lower()], match[2] or ""
+        # What is deleted is still a word in the sentence, but no link.
+        return f"[[{new}{rest}]]" if new else rest[1:] if rest.startswith("|") else match[1]
+
     for entity in load_all(config):
         changed = False
         for kind, targets in entity.relations.items():
@@ -395,7 +404,12 @@ def _refer(config: Config, renamed: Mapping[str, str | None], changes: Changes, 
                 if gone:
                     changes.note(entity.id.text, f"{kind} to {', '.join(gone)} dropped")
                 changed = True
-        body = links.sub(lambda match: f"[[{renamed[match[1]] or match[1]}", entity.body)
+        for path in filter(None, map(entity.artifact_path, entity.type.artifacts)):
+            if path.is_file():
+                text = path.read_bytes().decode("utf-8", errors="surrogateescape")
+                if (new_text := links.sub(link, text)) != text:
+                    atomic.write(path, new_text.encode("utf-8", errors="surrogateescape"), root=config.root)
+        body = links.sub(link, entity.body)
         if body != entity.body:
             entity.set_body(body)
             changed = True

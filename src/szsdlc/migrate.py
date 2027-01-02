@@ -224,25 +224,33 @@ def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | Non
             state, earlier = _snapshot(root), state
             made.steps.append(StepPlan(step.title, number, _changes(earlier, state)))
 
+        if up and to == current():
+            try:
+                _load(root)
+            except SzsdlcError as exc:
+                raise _unreadable(to, exc) from exc
+            state = _bring_in_line(root, made, state, answers or {})
+            if made.questions:
+                return made
+            in_line = True
         try:
-            if up and to == current():
-                state = _bring_in_line(root, made, state, answers or {})
-                if made.questions:
-                    return made
-                in_line = True
             if in_line:
                 conform.remember(_load(root))
             _finish_copy(root, made, state)
             new = _errors(root)
         except SzsdlcError as exc:
-            raise Refused(f"migrating to format {to} gives a project that cannot be read: {exc.problem}",
-                          fix="szsdlc validate, then correct what it finds") from exc
+            raise _unreadable(to, exc) from exc
         made.errors = [message for key, messages in new.items()
                        if len(messages) > len(errors_before.get(key, ()))
                        for message in messages if message not in errors_before.get(key, ())]
         made.result = _snapshot(root)
         made.after = _changes(state, made.result)
     return made
+
+
+def _unreadable(to: int, exc: SzsdlcError) -> Refused:
+    return Refused(f"migrating to format {to} gives a project that cannot be read: {exc.problem}",
+                   fix="szsdlc validate, then correct what it finds")
 
 
 def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes],
@@ -268,7 +276,12 @@ def _bring_in_line(root: Path, made: Plan, state: dict[str, bytes],
                 _check_asked(made, answers, asked)
             return state
         changes = conform.Changes(answers)
-        misfit.run(changes)
+        try:
+            misfit.run(changes)
+        except SzsdlcError as exc:  # says where in the project, not where in the copy
+            exc.problem = exc.problem.replace(f"{root}{os.sep}", "")
+            exc.fix = exc.fix.replace(f"{root}{os.sep}", "") if exc.fix else None
+            raise
         state, earlier = _snapshot(root), state
         if state == earlier:
             raise InternalError(f"bringing the project in line did nothing about: {misfit.title}")
