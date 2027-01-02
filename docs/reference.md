@@ -550,17 +550,18 @@ and your unsent edits stay a change of their own. Then every step runs on a copy
 of the project's files, without the code they may lie beside. What differs is
 written back and synced. Items that changed get a journal line. Nothing is written
 while a step has an open question, when `validate` would find an error that is
-not there now, when a file changed meanwhile, or when a folder of the project is a
-link out of it.
+not there now, when a file changed meanwhile, when a folder the config names is a
+link, or when a record's schema is outside the project. A link inside an item
+that moves becomes an ordinary file or folder there; what it led to stays.
 
 **Interrupted,** it is finished by running `szsdlc migrate --apply` again. Until
 then every command refuses, and no hook syncs, because the files are of two
 formats. A file edited in between is not written over: it is named, to be moved
-away first.
+away first. To start a new project in its place instead, `szsdlc init` names what
+to delete.
 
 **Going back:** `szsdlc migrate --to <format>` previews it, and `--apply` does it.
-This szsdlc then refuses to write to the project; the older one you go back for
-can.
+This szsdlc then refuses to write to the project. It ends by saying which one can.
 
 Comments in the config survive. A config written as one `{ … }` has to be put on
 lines of its own first.

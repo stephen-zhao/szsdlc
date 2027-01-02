@@ -322,6 +322,23 @@ def test_a_project_reached_through_a_link_is_migrated(old, steps, tmp_path):
     assert config_module.load(old).version == 3
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege on Windows")
+@pytest.mark.parametrize("folder_first", [True, False])
+def test_a_link_in_an_item_that_moves_goes_and_what_it_names_stays(old, steps, folder_first):
+    """Removing the files seen through a folder link would delete the real ones."""
+    item = old / "work-items" / "WI-0001-one"
+    (old / "standards").mkdir(exist_ok=True)
+    (old / "standards" / "a.md").write_text("ours\n")
+    (item / ("a-shared" if folder_first else "z-shared")).symlink_to("../../standards")
+    (item / "link.md").symlink_to("entity.md")
+    steps(TWO, THREE)
+    ops.call("migrate", {"apply": True}, str(old))
+    assert (old / "standards" / "a.md").read_text() == "ours\n" and not any((old / "work-items").iterdir())
+    assert (old / "items" / "WI-0001-one" / "link.md").read_text().startswith("---")
+    ops.call("migrate", {"apply": True, "to": 1}, str(old))
+    assert (old / "standards" / "a.md").read_text() == "ours\n" and (item / "entity.md").is_file()
+
+
 def test_an_edit_made_while_it_was_planned_is_not_overwritten(old, steps):
     roadmap = old / "roadmaps" / "roadmap.yml"
 
@@ -410,8 +427,134 @@ def test_a_folder_that_is_a_link_out_of_the_project_is_refused(old, steps, tmp_p
     (old / "work-items").rename(tmp_path / "elsewhere")
     (old / "work-items").symlink_to(tmp_path / "elsewhere")
     steps(TWO)
-    with pytest.raises(Refused, match="elsewhere is out of the project"):
+    with pytest.raises(Refused, match="is a link to .*elsewhere"):
         ops.call("migrate", {}, str(old))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege on Windows")
+@pytest.mark.parametrize("name", ["work-items", "roadmaps"])
+def test_a_folder_that_is_a_link_within_the_project_is_refused(old, steps, name):
+    """Links are followed to read it, so a step would not find it where the config says it is."""
+    (old / name).rename(old / "kept")
+    (old / name).symlink_to("kept")
+    steps(TWO)
+    with pytest.raises(Refused, match=f"{name} is a link to") as refused:
+        ops.call("migrate", {}, str(old))
+    assert refused.value.fix == f"replace {old.resolve() / name} with the folder itself"
+
+
+@pytest.fixture
+def costs(old):
+    """Give the project a record, its files where the arguments say."""
+    def add(data, schema=None, template=".szsdlc/templates/cost.md.j2", templates=None, body="{{ data.total }}\n"):
+        for path, text in ((data, "total: 7\n"), (schema, '{"required": ["total"]}'), (template, body)):
+            if path:
+                (old / path).parent.mkdir(parents=True, exist_ok=True)
+                (old / path).write_text(text)
+        config = old / ".szsdlc" / "config.yml"
+        config.write_text(config.read_text() + (f"paths:\n  templates: {templates}\n" if templates else "")
+                          + f"records:\n  cost:\n    data: {data}\n    template: cost.md.j2\n    output: cost.md\n"
+                          + (f"    schema: {schema}\n" if schema else ""))
+        ops.call("render", {}, str(old))
+        assert ops.call("validate", {}, str(old)).errors == 0
+    return add
+
+
+@pytest.mark.parametrize("where", [
+    {"data": "cost.yml"},
+    {"data": "data/cost.yml", "schema": "schemas/cost.json"},
+    {"data": "data/cost.yml", "schema": "data/../schemas/cost.json"},
+    {"data": "data/cost.yml", "template": "cost.md.j2", "templates": "."},
+])
+def test_a_record_s_files_can_lie_anywhere_in_the_project(old, steps, costs, where):
+    if "schema" in where:
+        (old / "data").mkdir()
+    costs(**where)
+    steps(TWO)
+    ops.call("migrate", {"apply": True}, str(old))
+    assert ops.call("validate", {}, str(old)).errors == 0 and "7" in (old / "records" / "cost.md").read_text()
+
+
+def test_templates_at_the_root_are_copied_with_what_they_include(old, steps, costs):
+    (old / "part.j2").write_text("of {{ data.total }}\n")
+    (old / "views").mkdir(exist_ok=True)
+    (old / "views" / "_broken.md.j2").write_text("{# the project's own, which szsdlc's templates include #}\n")
+    costs("cost.yml", template="cost.md.j2", templates=".", body="{% include 'part.j2' %}")
+    seen = []
+    steps(dataclasses.replace(TWO, up=lambda root: seen.extend(files(root)) or TWO.up(root)))
+    ops.call("migrate", {"apply": True}, str(old))
+    assert {"part.j2", "views/_broken.md.j2"} <= set(seen) and not any(path.startswith("src/") for path in seen)
+
+
+def test_a_schema_outside_the_project_is_named(old, steps, costs, tmp_path):
+    costs("cost.yml", schema="../cost.json")
+    steps(TWO)
+    with pytest.raises(Refused, match="cost.json is out of the project") as refused:
+        ops.call("migrate", {}, str(old))
+    assert refused.value.fix.startswith("move it into the project")
+
+
+def test_a_schema_named_by_its_full_path_is_used_from_there(old, steps, costs, tmp_path):
+    costs("cost.yml", schema=str(tmp_path / "cost.json"))
+    steps(TWO)
+    assert ops.call("migrate", {"apply": True}, str(old)).applied
+
+
+def test_every_fix_keeps_the_format_that_was_asked_for(old, steps, monkeypatch):
+    steps(TWO, THREE)
+    ops.call("migrate", {"apply": True}, str(old))
+    steps(TWO, asked(THREE, down=True))
+    with pytest.raises(Refused, match="Where does it go") as refused:
+        ops.call("migrate", {"apply": True, "to": 2}, str(old))
+    assert refused.value.fix == "szsdlc migrate --to 2"
+
+    def breaks(root):
+        THREE.down(root)
+        roadmap = root / "roadmaps" / "roadmap.yml"
+        roadmap.write_text(roadmap.read_text().replace("WI-0001", "WI-0099"))
+    steps(TWO, dataclasses.replace(THREE, down=breaks))
+    with pytest.raises(Refused, match="nothing was written") as refused:
+        ops.call("migrate", {"apply": True, "to": 2}, str(old))
+    assert refused.value.fix == "szsdlc migrate --to 2"
+
+    def edited(root):
+        THREE.down(root)
+        with (old / "roadmaps" / "roadmap.yml").open("a") as file:
+            file.write("# edited\n")
+    steps(TWO, dataclasses.replace(THREE, down=edited))
+    with pytest.raises(Refused, match="changed while") as refused:
+        ops.call("migrate", {"apply": True, "to": 2}, str(old))
+    assert refused.value.fix == "szsdlc migrate --to 2 --apply"
+
+
+def test_it_names_the_szsdlc_that_can_change_the_project_now(old, steps):
+    steps(TWO, THREE)
+    assert ops.call("migrate", {"to": 2}, str(old)).writable_by is None  # only a preview
+    assert ops.call("migrate", {"apply": True, "to": 2}, str(old)).writable_by == ">=0.5.0,<0.6.0"
+    assert ops.call("migrate", {"apply": True}, str(old)).writable_by is None
+    assert ops.call("migrate", {"apply": True, "to": 1}, str(old)).writable_by == "<0.5.0"
+
+
+def test_a_whole_number_written_with_a_point_is_that_number(old):
+    config = old / ".szsdlc" / "config.yml"
+    config.write_text("version: 2.0\n" + config.read_text())
+    with pytest.raises(NewerProject, match="format 2,"):
+        ops.call("capture", {"text": "x"}, str(old))
+
+
+def test_a_new_project_is_not_made_over_an_unfinished_migration(old, steps, stop_after):
+    steps(TWO, THREE)
+    restore = stop_after(1)
+    with pytest.raises(Killed):
+        ops.call("migrate", {"apply": True}, str(old))
+    restore()
+    shutil.rmtree(old)
+    old.mkdir()
+    with pytest.raises(MigrationUnfinished, match="the project that was at") as refused:
+        ops.call("init", {}, str(old))
+    assert not any(old.iterdir())
+    shutil.rmtree(refused.value.fix.removeprefix("delete ").split(" to give it up")[0])
+    assert ".szsdlc/config.yml" in ops.call("init", {}, str(old)).created
 
 
 def test_a_hook_that_loaded_the_project_before_does_not_draw_it_as_it_was(old, steps):

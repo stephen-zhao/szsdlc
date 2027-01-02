@@ -172,6 +172,7 @@ def init(params: InitParams, where: str | None) -> InitResult:
             fix="szsdlc context",
         )
 
+    migrate.check_forgotten(root)
     # Before the config is written: once it is there, a second `init` is refused.
     planned = config_module.default_config(root)
     for path in (*_directories(planned), *map(planned.roadmap_path, planned.roadmaps)):

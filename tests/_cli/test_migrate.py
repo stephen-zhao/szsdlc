@@ -41,6 +41,14 @@ def test_going_back_says_so_in_the_command_to_run(old):
     assert old("migrate", "--to", "1")[1].splitlines()[-1].endswith("szsdlc migrate --apply --to 1")
 
 
+def test_the_command_to_run_ends_where_the_preview_did(old):
+    last = old("migrate", "--to", "2")[1].splitlines()[-1]
+    command = last[last.index("szsdlc migrate"):].split()[1:]
+    done = old(*command)[1].splitlines()
+    assert done[0] == "migrated from format 1 to 2"
+    assert done[1].endswith("uv tool install 'zhaostephen-szsdlc>=0.5.0,<0.6.0'")
+
+
 def test_a_long_step_is_cut_and_says_so(old):
     out = old("migrate", "--limit", "1")[1]
     assert "--limit 0" in out

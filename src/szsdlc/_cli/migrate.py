@@ -31,17 +31,20 @@ def run(args: argparse.Namespace) -> int:
     elif result.applied:
         out(f"migrated from format {result.start} to {result.to}"
             + (", finishing what had been cut short" if result.resumed else ""))
+        if result.writable_by:
+            out(f"This szsdlc can only read it now. One that can change it: "
+                f"uv tool install 'zhaostephen-szsdlc{result.writable_by}'")
     elif result.start == result.to:
         out(f"nothing to migrate: the project is in format {result.to}")
     else:
-        _show(result, args.limit)
+        _show(result, args.limit, to=args.to)
     if result.problem:
         print(f"szsdlc migrate: not sent yet, and kept locally: {result.problem}\nFix: szsdlc sync",
               file=sys.stderr)
     return 0
 
 
-def _show(result: migrate.MigrateResult, limit: int) -> None:
+def _show(result: migrate.MigrateResult, limit: int, *, to: int | None) -> None:
     out(f"format {result.start} → {result.to}")
     for step in result.steps:
         out(f"to format {step.to}: {step.title}")
@@ -56,7 +59,7 @@ def _show(result: migrate.MigrateResult, limit: int) -> None:
         _bounded([f"  {error}" for error in result.errors], limit)
     if not result.questions and not result.errors:
         out("Nothing is written yet. Once the others have sent their changes: szsdlc migrate --apply"
-            + (f" --to {result.to}" if result.to < result.start else ""))
+            + ("" if to is None else f" --to {to}"))
 
 
 def _list(changes: tuple[migrate.MigrateChange, ...], limit: int) -> None:

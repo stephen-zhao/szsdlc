@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .. import migrate as core
 from ..errors import MigrationUnfinished, Refused
+from ._project import Project
 from ._registry import operation
 from ._types import Data
+from .render import RenderParams, render
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,9 @@ class MigrateResult(Data):
     resumed: bool = False
     #: Why the result could not be sent yet. It is kept locally.
     problem: str | None = None
+    #: Once applied, the szsdlc that can change the project, as a requirement
+    #: like `<0.5.0`. None when it is this one.
+    writable_by: str | None = None
 
 
 @operation("migrate", params=MigrateParams, result=MigrateResult, kind="mutation", loads=False)
@@ -69,7 +75,6 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
     one whose migration was cut short does not load.
     """
     from .. import config as config_module
-    from .. import migrate as core
 
     root = config_module.root_for(where)
     try:
@@ -78,14 +83,17 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
         if not params.apply:
             raise
         start, to = core.finish(root) or (0, 0)
-        return MigrateResult(start, to, applied=True, resumed=True, problem=_send(root, f"migrate to format {to}"))
+        return MigrateResult(start, to, applied=True, resumed=True, writable_by=core.older_szsdlc(to),
+                             problem=_send(root, f"migrate to format {to}"))
 
     plan = core.plan(config_module.load(where), params.to)
     if not params.apply:
         return _result(plan)
     if plan.is_empty:  # a run stopped before its last sync leaves only that to do
+        _draw(where)
         return _result(plan, problem=_send(root, "after migrating"))
 
+    _draw(where)
     problem = _send(root, "before migrating")
     if problem:
         raise Refused(f"migrate: what is not sent yet has to be sent first. {problem}", fix="szsdlc sync")
@@ -96,13 +104,20 @@ def migrate(params: MigrateParams, where: str | None) -> MigrateResult:
     if plan.questions:
         raise Refused(f"migrate: {len(plan.questions)} to answer first: "
                       + "; ".join(f"{question.id}: {question.text}" for question in plan.questions),
-                      fix="szsdlc migrate")
+                      fix=plan.command)
     if plan.errors:
         raise Refused(f"migrate: the result would have {len(plan.errors)} new "
                       f"error{'s' if len(plan.errors) != 1 else ''}, so nothing was written. {plan.errors[0]}",
-                      fix="szsdlc migrate")
+                      fix=plan.command)
     core.apply(config, plan)
     return _result(plan, applied=True, problem=_send(root, f"migrate to format {plan.to}"))
+
+
+def _draw(where: str | None) -> None:
+    """Draw the views before they are sent, unless the project is in an older format."""
+    project = Project(where)
+    if core.needed(project.config) is None:
+        render(RenderParams(), project)
 
 
 def _send(root, reason: str) -> str | None:
@@ -128,4 +143,5 @@ def _result(plan, *, applied: bool = False, problem: str | None = None) -> Migra
         steps=tuple(MigrateStep(step.title, step.to, changes(step.changes)) for step in plan.steps),
         after=changes(plan.after),
         questions=tuple(MigrateQuestion(question.id, question.text) for question in plan.questions),
-        errors=tuple(plan.errors), applied=applied, problem=problem)
+        errors=tuple(plan.errors), applied=applied, problem=problem,
+        writable_by=core.older_szsdlc(plan.to) if applied else None)

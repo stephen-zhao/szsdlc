@@ -64,6 +64,19 @@ def test_what_others_sent_is_migrated_too(kept, bare, tmp_path, capsys):
     assert "# theirs" in text and "backlog:" in text
 
 
+def test_with_nothing_to_migrate_the_views_are_drawn_before_they_are_sent(kept, bare, capsys):
+    assert run("migrate", "--apply") == 0
+    for command in (("migrate", "--apply"), ("migrate", "--to", "1", "--apply")):
+        item = next((kept / "work-items").glob("WI-0001*/entity.md"))
+        title = f"Edited before {len(command)}"
+        item.write_text("".join(f"title: {title}\n" if line.startswith("title:") else line
+                                for line in item.read_text().splitlines(keepends=True)))
+        assert run(*command) == 0
+        shown = [git("--git-dir", str(bare), "show", f"{commit}:views/roadmap.md") for commit in
+                 git("--git-dir", str(bare), "log", "--format=%H", "-S", title, "main").split()]
+        assert shown and all(title in view for view in shown)
+
+
 def test_someone_else_having_migrated_it_leaves_nothing_to_do(kept, bare, tmp_path, capsys):
     def theirs(other):
         TWO.up(other)

@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+import jinja2
+import jinja2.meta
 import yaml
 
 from . import __version__, atomic, config_text
@@ -95,6 +97,13 @@ def _needs(number: int) -> str | None:
     return next((step.szsdlc for step in STEPS if step.format == number), None)
 
 
+def older_szsdlc(number: int) -> str | None:
+    """Which released szsdlc writes format `number`, as a requirement; None for the current one's."""
+    until = _needs(number + 1)
+    since = _needs(number)
+    return ",".join(filter(None, (since and f">={since}", until and f"<{until}"))) if until else None
+
+
 def version_line() -> str:
     """The line a new project's config starts with."""
     return config_text.version_line(current(), _needs(current()))
@@ -112,6 +121,8 @@ def readable(own: dict[str, Any], text: str) -> dict[str, Any]:
         NewerProject: the project's format is newer than any this version knows.
     """
     number = own.get("version", 1)
+    if isinstance(number, float) and number.is_integer():
+        number = int(number)  # the schema takes `2.0` for 2, so it has to mean it here too
     if not isinstance(number, int) or isinstance(number, bool):
         return own  # the schema says what is wrong with it
     if number > current():
@@ -180,6 +191,8 @@ class Plan:
 
     start: int
     to: int
+    #: The command that shows it. With `--apply` after it, what is applied is this plan.
+    command: str = "szsdlc migrate"
     steps: list[StepPlan] = field(default_factory=list)
     #: The journal lines and redrawn views that come after the last step.
     after: tuple[Change, ...] = ()
@@ -196,11 +209,12 @@ class Plan:
 
 def plan(config: Config, to: int | None = None) -> Plan:
     """Run the steps from this project's format to `to`, on a copy."""
+    command = "szsdlc migrate" + ("" if to is None else f" --to {to}")
     to = current() if to is None else to
     if not 1 <= to <= current():
         raise BadInput(f"--to {to}: szsdlc {__version__} knows formats 1 to {current()}.",
                        fix=f"szsdlc migrate --to {current()}")
-    made = Plan(config.version, to)
+    made = Plan(config.version, to, command)
     if made.is_empty:
         return made
 
@@ -302,6 +316,7 @@ def _own_files(config: Config) -> Iterator[Path]:
     from .ids import IdSpace
 
     root = config.root.resolve()  # as every path the config gives is
+    records = config.records.values()
     yield root / CONFIG_DIRNAME
     yield root / ".gitattributes"
     yield from (config.roadmaps_dir, config.views_dir, config.records_dir, config.standards_dir,
@@ -309,7 +324,11 @@ def _own_files(config: Config) -> Iterator[Path]:
     yield from map(config.roadmap_path, config.roadmaps)
     yield from map(config.view_path, config.views)
     yield from map(config.record_path, config.records)
-    yield from ((root / record.data).parent for record in config.records.values())
+    yield from (root / record.data for record in records)
+    yield from (Path(os.path.normpath(root / record.schema)) for record in records
+                if record.schema and not Path(record.schema).is_absolute())
+    if config.templates_dir == root:
+        yield from _templates(config)
     ids = None
     for entity_type in config.entity_types.values():
         directory = config.dir_for(entity_type)
@@ -322,21 +341,60 @@ def _own_files(config: Config) -> Iterator[Path]:
         yield from (path for _, path in ids.scan(entity_type) if path.parent == directory)
 
 
+def _templates(config: Config) -> Iterator[Path]:
+    """The project's own templates when they lie at its root: those that are drawn, and what they include."""
+    names = [spec.template for spec in (*config.views.values(), *config.records.values())]
+    environment = jinja2.Environment(loader=jinja2.ChoiceLoader([
+        jinja2.FileSystemLoader(config.templates_dir), jinja2.PackageLoader("szsdlc")]))
+    seen = set()
+    while names:
+        name = names.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        yield config.templates_dir / name
+        with contextlib.suppress(jinja2.TemplateError, UnicodeDecodeError):  # drawing it says what is wrong
+            source, _, _ = environment.loader.get_source(environment, name)
+            names += filter(None, jinja2.meta.find_referenced_templates(environment.parse(source)))
+
+
+def _linked_folder(config: Config) -> Path | None:
+    """A folder the config names that is, or lies in, a link within the project.
+
+    The paths the config gives have links followed, so the copy would have the
+    files where the link leads, and nothing where the config says they are.
+    """
+    root, paths = config.root.resolve(), config.data["paths"]
+    named = [paths[key] for key in ("roadmaps", "views", "records", "standards", "templates")]
+    named += [Path(paths["entities"]) / entity_type.dir for entity_type in config.entity_types.values()]
+    return next((link for name in named if (link := _link_on(root, root / name)) is not None), None)
+
+
+def _link_on(root: Path, path: Path) -> Path | None:
+    """The first link on the way from `root` down to `path`, or `path` itself when it is one."""
+    return next((part for part in (*reversed(path.parents), path)
+                 if part != root and part.is_relative_to(root) and atomic.is_link(part)), None)
+
+
 def _project_files(config: Config) -> dict[str, Path]:
     """Every file of the project, by its path in it.
 
     Raises:
-        Refused: one of its folders is a link out of it. Left out, its items
-            would stay in the old format without a word.
+        Refused: one of its folders is a link, or something of it is outside.
+            Left out, its items would stay in the old format without a word.
     """
     root = config.root.resolve()
+    link = _linked_folder(config)
+    if link is not None:
+        raise Refused(f"{link} is a link to {os.path.realpath(link)}, so it cannot be migrated with the project.",
+                      fix=f"replace {link} with the folder itself")
     found = {}
     for source in _own_files(config):
         if source.resolve() == root:
             continue  # a folder setting of `.`: its files are named one by one above
         if source.name != ".gitattributes" and atomic.is_outside(source, root):
             raise Refused(f"{os.path.realpath(source)} is out of the project, so it cannot be migrated with it.",
-                          fix=f"replace the link to it with the folder itself, in {root}")
+                          fix=f"move it into the project, {root}, and name it there in .szsdlc/config.yml")
         found.update((path.relative_to(root).as_posix(), path) for path in _files(source, root))
     return found
 
@@ -401,6 +459,15 @@ def check_finished(root: Path) -> None:
                                   fix="szsdlc migrate --apply")
 
 
+def check_forgotten(root: Path) -> None:
+    """Refuse a new project where an unfinished migration of an earlier one would be finished into it."""
+    pending = _pending(root)
+    if (pending / "plan.json").is_file():
+        raise MigrationUnfinished(
+            f"a migration of the project that was at {root} is not finished. {pending} holds its result.",
+            fix=f"delete {pending} to give it up, then szsdlc init")
+
+
 def apply(config: Config, made: Plan) -> None:
     """Write what `made` holds. The caller holds the store's lock.
 
@@ -410,17 +477,17 @@ def apply(config: Config, made: Plan) -> None:
     """
     root = config.root.resolve()
     writes = [path for path, data in made.result.items() if made.before.get(path) != data]
-    removes = sorted(made.before.keys() - made.result.keys())
+    removes, links = _removals(root, made)
     for path in (*writes, *removes):
         atomic.check_inside(root / path, root)
     now = {path: source.read_bytes() for path, source in _project_files(config).items()}
     for path in sorted(now.keys() | made.before.keys()):
         if now.get(path) != made.before.get(path):
             raise Refused(f"{path} changed while the migration was being worked out.",
-                          fix="szsdlc migrate --apply")
+                          fix=f"{made.command} --apply")
     old = {path: _digest(made.before[path]) for path in (*writes, *removes) if path in made.before}
     for path in writes:
-        found = _in_the_way(root, path, {old.get(path)}, removes)
+        found = _in_the_way(root, path, {old.get(path)}, {*removes, *links})
         if found:
             raise Refused(f"{found} is in the way of a file the migration adds.", fix=f"move {found} away")
 
@@ -431,11 +498,29 @@ def apply(config: Config, made: Plan) -> None:
     for number, path in enumerate(writes):
         atomic.write(staged / str(number), made.result[path], root=None)
     record = {"root": str(root), "start": made.start, "to": made.to, "write": writes, "remove": removes,
-              "old": old}
+              "unlink": links, "old": old}
     atomic.write(staged / "plan.json", json.dumps(record, indent=2).encode("utf-8"), root=None)
     shutil.rmtree(pending, ignore_errors=True)  # without a plan.json, or this would not have loaded
     os.replace(staged, pending)
     finish(root)
+
+
+def _removals(root: Path, made: Plan) -> tuple[list[str], list[str]]:
+    """The files to remove, and the links to remove in place of what is seen through them.
+
+    A file below a link is somebody else's as well: removing it there would
+    delete it where it really is. So only the link goes, once nothing of the
+    result is at or below it.
+    """
+    kept = {str(part) for path in made.result for part in (PurePosixPath(path), *PurePosixPath(path).parents)}
+    files, links = [], set()
+    for path in sorted(made.before.keys() - made.result.keys()):
+        link = _link_on(root, root / path)
+        if link is None:
+            files.append(path)
+        elif (name := link.relative_to(root).as_posix()) not in kept:
+            links.add(name)
+    return files, sorted(links)
 
 
 def finish(root: Path) -> tuple[int, int] | None:
@@ -454,11 +539,12 @@ def finish(root: Path) -> tuple[int, int] | None:
         record = json.loads((pending / "plan.json").read_bytes())
     except FileNotFoundError:
         return None
-    old, removes = record["old"], record["remove"]
+    old, removes, links = record["old"], record["remove"], record["unlink"]
+    going = {*removes, *links}
     results = [(path, pending / str(number)) for number, path in enumerate(record["write"])]
 
     def check_write(path: str, data: bytes) -> None:
-        _check_unedited(_in_the_way(root, path, {old.get(path), _digest(data)}, removes))
+        _check_unedited(_in_the_way(root, path, {old.get(path), _digest(data)}, going))
 
     def check_remove(path: str) -> None:
         target = root / path
@@ -469,6 +555,12 @@ def finish(root: Path) -> tuple[int, int] | None:
         check_write(path, result.read_bytes())
     for path in removes:
         check_remove(path)
+    for name in links:
+        link = root / name
+        atomic.check_inside(link.parent, root)
+        if atomic.is_link(link):
+            link.unlink()
+            _remove_empty(link.parent, root)
     # Removed first: a file may give way to a folder of its name, or a folder to a file.
     for path in removes:
         check_remove(path)
@@ -499,7 +591,7 @@ def _check_unedited(path: str | None) -> None:
                       fix=f"move {path} away, then szsdlc migrate --apply")
 
 
-def _in_the_way(root: Path, path: str, expected: set[str | None], removes: list[str]) -> str | None:
+def _in_the_way(root: Path, path: str, expected: set[str | None], going: set[str]) -> str | None:
     """What stands where the file `path` is to be written, unless it is `expected` or will be removed."""
     target = root / path
     for parent in target.parents:
@@ -507,11 +599,11 @@ def _in_the_way(root: Path, path: str, expected: set[str | None], removes: list[
             break
         if os.path.lexists(parent) and not parent.is_dir():
             name = parent.relative_to(root).as_posix()
-            return None if name in removes else name
+            return None if name in going else name
     if target.is_dir() and not atomic.is_link(target):
         inside = (found.relative_to(root).as_posix() for found in target.rglob("*")
                   if atomic.is_link(found) or not found.is_dir())
-        return next((name for name in inside if name not in removes), None)
+        return next((name for name in inside if name not in going), None)
     if not os.path.lexists(target):
         return None
     return None if target.is_file() and _digest(target.read_bytes()) in expected else path
