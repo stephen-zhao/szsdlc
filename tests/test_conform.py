@@ -512,6 +512,21 @@ def test_a_relation_that_takes_one_asks_which_of_several(bakery):
     fits(bakery)
 
 
+def test_a_question_that_another_answer_makes_pointless_needs_none(bakery):
+    """Keeping the one link drops the other, whose type was the other question."""
+    path = next(bakery.glob("work-items/WI-0001*/entity.md"))
+    text = path.read_text()
+    assert "baked_from:" in text
+    path.write_text(re.sub(r"baked_from:.*\n(    - .*\n)*", "baked_from: [RCP-0001, REQ-0001]\n", text))
+    change(bakery, ("target_types: [recipe]", "target_types: [requirement]"), ("cardinality: many", "cardinality: one"))
+    assert set(questions(bakery)) == {"relation.baked_from.recipe", "relation.baked_from.WI-0001"}
+    result = migrate(bakery, **{"relation__baked_from__WI-0001": "REQ-0001"})
+    assert result.applied and result.message.splitlines()[2:] == [
+        "Decided by pat:", "- relation.baked_from.WI-0001 = REQ-0001"]
+    assert item(bakery, "WI-0001")["relations"]["baked_from"] == "REQ-0001"
+    fits(bakery)
+
+
 def test_a_link_to_a_type_no_longer_allowed_is_asked_about(bakery):
     change(bakery, ("target_types: [recipe]", "target_types: [requirement]"))
     assert questions(bakery) == {"relation.baked_from.recipe": (["-"], None)}

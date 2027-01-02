@@ -265,7 +265,8 @@ def plan(config: Config, to: int | None = None, answers: Mapping[str, str] | Non
                 return made
             in_line = True
         _check_asked(made, answers, ask.asked.keys())
-        made.answered = {id_: answers[id_] for id_ in ask.asked}
+        # Another answer can make an earlier question pointless, and then it has none.
+        made.answered = {id_: answers[id_] for id_ in ask.asked if id_ in answers}
         try:
             if in_line:
                 conform.remember(_load(root))
