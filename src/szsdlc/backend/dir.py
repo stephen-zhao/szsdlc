@@ -17,10 +17,10 @@ from typing import Any, ClassVar
 
 from ..errors import ConfigError
 from ..settings import Setting
-from . import Context, RetiredNames, SyncReport, path_setting, required
+from . import Context, SyncReport, path_setting, required
 
 
-class DirBackend(RetiredNames):
+class DirBackend:
     type: ClassVar[str] = "dir"
     relocates: ClassVar[bool] = True
     keys: ClassVar[frozenset[str]] = frozenset({"PATH"})

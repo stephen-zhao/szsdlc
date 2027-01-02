@@ -53,7 +53,6 @@ from . import (  # noqa: F401  (redact is re-exported here, where it lived)
     URL_USERINFO,
     Context,
     redact,
-    RetiredNames,
     SyncReport,
     path_setting,
     readable_name,
@@ -143,7 +142,7 @@ class GitError(Exception):
         super().__init__(f"git {args[0]}: {detail}")
 
 
-class GitBackend(RetiredNames):
+class GitBackend:
     type: ClassVar[str] = "git"
     relocates: ClassVar[bool] = True
     keys: ClassVar[frozenset[str]] = frozenset(

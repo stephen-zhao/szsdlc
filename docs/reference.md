@@ -657,11 +657,7 @@ others lack, and generic code never uses them:
 of `ProjectSdlcStore`s), `stale_project_sdlc_stores()`,
 `prune_project_sdlc_stores()` and
 `project_asset_root(start)`, `Context.project_asset_root`, and
-`szsdlc.config.find_project_sdlc_root()`. The retired spellings still work,
-with a `DeprecationWarning` naming the replacement, until WI-0068 removes them:
-- `root`, `store`, `has_local_changes()`;
-- `managed()`, `project_root()`, `project_directory()`;
-- `Context.directory`, `find_project_root()`.
+`szsdlc.config.find_project_sdlc_root()`.
 
 ### Configuring one
 
@@ -923,8 +919,8 @@ project sdlc store found on disk can be recognised again.
 
   `git` reads every URL form git may use, plus `#branch`. `dir` and `workdir`
   don't define it, because a folder resolves as a folder. List it in
-`BACKENDS`. Mixing in `RetiredNames` gives it the deprecated spellings too. Nothing outside that package knows which
-backend is in use, and nothing in it is shared between implementations —
+`BACKENDS`. Nothing outside that package knows which backend is in use, and
+nothing in it is shared between implementations —
 [`git.py`](../src/szsdlc/backend/git.py) owns every line about commits and
 remotes. [`dir.py`](../src/szsdlc/backend/dir.py) is the smallest example;
 [`workdir.py`](../src/szsdlc/backend/workdir.py) is `dir` with the directory

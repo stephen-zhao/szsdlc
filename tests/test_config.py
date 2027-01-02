@@ -359,16 +359,6 @@ def test_custom_set_resolves_its_own_paths(tmp_path):
     assert cfg.roadmap_path("release-1") == tmp_path.resolve() / "roadmaps" / "release-1.yml"
 
 
-def test_find_project_root_is_a_retired_name(tmp_path):
-    """WI-0066: it still answers, and warns naming its replacement."""
-    from szsdlc import config as C
-
-    (tmp_path / C.CONFIG_DIRNAME).mkdir()
-    (tmp_path / C.CONFIG_DIRNAME / C.CONFIG_FILENAME).write_text("", encoding="utf-8")
-    with pytest.warns(DeprecationWarning, match="find_project_sdlc_root"):
-        assert C.find_project_root(tmp_path / "sub") == C.find_project_sdlc_root(tmp_path) == tmp_path
-
-
 def test_an_added_status_goes_where_the_project_wrote_it(make_project):
     config = make_project(states("work_item", waiting={"to": ["executing"]},
                                  executing={"to": ["qa", "waiting", "shipped", "dropped"]},

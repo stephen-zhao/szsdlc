@@ -562,15 +562,6 @@ def find_project_sdlc_root(start: Path | str | None = None) -> Path | None:
     return None
 
 
-def find_project_root(start: Path | str | None = None) -> Path | None:
-    """Retired name (WI-0066) for :func:`find_project_sdlc_root`; WI-0068 removes it."""
-    import warnings
-
-    warnings.warn("szsdlc.config.find_project_root() is deprecated; use "
-                  "szsdlc.config.find_project_sdlc_root()", DeprecationWarning, stacklevel=2)
-    return find_project_sdlc_root(start)
-
-
 def config_path_for(root: Path) -> Path:
     return root / CONFIG_DIRNAME / CONFIG_FILENAME
 
