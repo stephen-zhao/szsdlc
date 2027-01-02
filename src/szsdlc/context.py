@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
+from . import migrate
 from .config import PHASES, Config
 from .graph import Graph
 from .model import Entity, EntityStore
@@ -59,6 +60,8 @@ class Context:
     in_flight: list[Entity] = field(default_factory=list)
     current_task: str | None = None
     current_entity: str | None = None
+    #: Why the project has to be migrated before anything is written to it.
+    needs_migrating: str | None = None
 
 
 def captured_on(entity: Entity) -> dt.date | None:
@@ -196,12 +199,16 @@ def build(config: Config, store: EntityStore, graph: Graph,
         in_flight=flight,
         current_entity=current_entity.id.text if current_entity else None,
         current_task=first_unchecked(current_entity) if current_entity else None,
+        needs_migrating=migrate.needed(config),
     )
 
 
 def render(context: Context, *, cap: int = CONTEXT_CHAR_CAP, limit: int = 8) -> str:
     """The `SessionStart` payload. Deterministic ordering, hard cap."""
     lines: list[str] = []
+
+    if context.needs_migrating:
+        lines.append(f"{context.needs_migrating} Nothing can be changed until then — szsdlc migrate")
 
     if context.in_flight:
         phases = [state.phase for e in context.in_flight

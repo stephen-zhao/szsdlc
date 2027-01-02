@@ -10,8 +10,9 @@
 
   "properties": {
     "version": {
-      "description": "Config format version. Bumped only for a breaking change to this schema.",
-      "const": 1
+      "description": "The format the project's files are in, written by `szsdlc init` and `szsdlc migrate`. A project that does not say is in format 1. Never change it by hand.",
+      "type": "integer",
+      "minimum": 1
     },
 
     "project": {

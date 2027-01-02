@@ -5,8 +5,6 @@
 # (`entity_types: {_replace: true, ...}`). No framework code names any type;
 # behaviour follows the capability flags.
 
-version: 1
-
 paths:
   entities: .
   roadmaps: roadmaps

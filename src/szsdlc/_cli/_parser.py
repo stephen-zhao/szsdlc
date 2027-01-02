@@ -63,6 +63,7 @@ COMMANDS: list[tuple[str, str]] = [
     ("validate", "every consistency rule; silent when clean"),
     ("sync", "render, then sync the project sdlc store"),
     ("refresh [--force]", "take the sdlc backend's latest; sends nothing"),
+    ("migrate [--apply]", "bring the project to this szsdlc's format; previews"),
     ("backend", "the sdlc backend in effect, and why"),
     ("assignee <act> <ref>", "show, set or clear who holds an item; a lock"),
     ("review <act> <ref>", "claim, verdict, update, leave or show a review"),

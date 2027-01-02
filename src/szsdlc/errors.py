@@ -107,6 +107,24 @@ class ConfigError(SzsdlcError):
     refusal_class = "config_error"
 
 
+class NeedsMigrating(Refused):
+    """A write to a project that `szsdlc migrate` has to bring up to date first."""
+
+    refusal_class = "needs_migrating"
+
+
+class NewerProject(ConfigError):
+    """The project is in a format that only a newer szsdlc knows."""
+
+    refusal_class = "newer_project"
+
+
+class MigrationUnfinished(ConfigError):
+    """A migration of the project was cut short, so its files are of two formats."""
+
+    refusal_class = "migration_unfinished"
+
+
 class InternalError(Exception):
     """A model invariant was violated — a szsdlc bug, not a project finding.
 

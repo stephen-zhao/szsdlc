@@ -88,6 +88,9 @@ def run(session, reason: str, *, only_if_changed: bool = False,
 def render(session, *, keep_hand_edited: bool = False) -> Exception | None:
     """The render half, for a caller that is not about to send anything.
 
+    A project that has to be migrated is not drawn: its views are files of its
+    old format, and the migration draws them.
+
     Returns what went wrong rather than raising it, so a caller chooses
     between reporting it and ignoring it without having to choose between
     reporting it and working.
@@ -96,11 +99,16 @@ def render(session, *, keep_hand_edited: bool = False) -> Exception | None:
     between reading them and writing the views (WI-0085). What `session` had
     read before is forgotten: it may predate a write made while this waited.
     """
+    from . import migrate
     from . import render as render_module
     from .graph import Graph
 
+    if migrate.needed(session.config):
+        return None
     try:
         with backend_module.store_lock(session.config.root):
+            if migrate.has_moved(session.config):
+                return None  # the migration drew them, and `session` would draw its old format
             session.forget()
             graph = Graph(session.config, session.store, session.ids)
             render_module.render(session.config, session.store, graph,

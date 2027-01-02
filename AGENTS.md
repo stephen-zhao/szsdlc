@@ -100,7 +100,8 @@ validate    reads everything, writes nothing, reports            local
 ```
 
 `render` is the first step of a sync, always, because nothing should record or
-send a view that is out of date. Neither is a thing you normally run — the
+send a view that is out of date. The one exception is a project in an older
+format: until `szsdlc migrate` its views stay as they are. Neither is a thing you normally run — the
 hooks render on every write and sync at the turn boundary — but when you read
 the word, it means exactly this.
 

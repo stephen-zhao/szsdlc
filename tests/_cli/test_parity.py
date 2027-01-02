@@ -44,6 +44,7 @@ SAMPLES = {
     "render": (["render", "--verbose"], "render"),
     "sync": (["sync"], "sync"),
     "refresh": (["refresh", "--force"], "refresh"),
+    "migrate": (["migrate", "--apply", "--to", "1"], "migrate"),
     "validate": (["validate", "--verbose", "--limit", "5"], "validate"),
     "backend": (["backend", "show"], "backend"),
     "backend list": (["backend", "list", "--limit", "5"], "project_sdlc_stores"),

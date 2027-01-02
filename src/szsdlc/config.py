@@ -383,6 +383,11 @@ class Config:
     views: dict[str, ViewSpec]
     records: dict[str, RecordSpec]
 
+    @property
+    def version(self) -> int:
+        """The format the project's files are in. See :mod:`szsdlc.migrate`."""
+        return self.data["version"]
+
     # -- lookups ------------------------------------------------------------
 
     @property
@@ -1229,14 +1234,22 @@ def build(data: dict[str, Any], root: Path, source: Path | None = None) -> Confi
 
 def default_config(root: Path | str = ".") -> Config:
     """The shipped configuration alone — used by `init` and by tests."""
-    data = load_defaults()
+    from . import migrate
+
+    data = {"version": migrate.current(), **load_defaults()}
     _schema_check(data, "built-in defaults")
     check_semantics(data)
     return build(data, Path(root).resolve())
 
 
 def load_data(root: Path) -> dict[str, Any]:
-    """Read one project's config file and merge it over the defaults."""
+    """Read one project's config file and merge it over the defaults.
+
+    The format number is the file's own, never the defaults': once those said
+    2, every project that does not say would claim to be in format 2.
+    """
+    from . import migrate
+
     path = config_path_for(root)
     try:
         text = path.read_text(encoding="utf-8")
@@ -1260,11 +1273,11 @@ def load_data(root: Path) -> dict[str, Any]:
                           f"{type(override).__name__}.",
                           fix=f"make {path} a mapping of config sections")
 
-    return deep_merge(load_defaults(), dict(override))
+    return deep_merge(load_defaults(), migrate.readable(dict(override), text))
 
 
-def load(start: Path | str | None = None) -> Config:
-    """Locate, merge, validate and resolve the config for the project at `start`.
+def root_for(start: Path | str | None = None) -> Path:
+    """The project sdlc root serving `start`, without reading its config.
 
     A configured sdlc backend (see :mod:`szsdlc.backend`) takes precedence
     over discovery: the project sdlc root is then inside its project sdlc
@@ -1290,6 +1303,20 @@ def load(start: Path | str | None = None) -> Config:
             fix="szsdlc init",
         )
 
+    return root
+
+
+def load(start: Path | str | None = None) -> Config:
+    """Locate, merge, validate and resolve the config for the project at `start`."""
+    from . import migrate
+
+    root = root_for(start)
+    migrate.check_finished(root)
+    return load_root(root)
+
+
+def load_root(root: Path) -> Config:
+    """The config of the project whose root is exactly `root`, whatever backend is selected."""
     data = load_data(root)
     source = config_path_for(root)
     _schema_check(data, str(source))

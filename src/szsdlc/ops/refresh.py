@@ -33,12 +33,17 @@ def refresh(params: RefreshParams, where: str | None) -> RefreshResult:
     does, so views match what arrived — the only local write.
     """
     from .. import backend as backend_module
+    from .. import config as config_module
+    from .. import migrate
     from .. import sync as sync_module
 
     backend_module.project_sdlc_root(where)  # make the store dir ready, as any command does
     backend = backend_module.locate(where)
     if backend is None:  # pragma: no cover - project_root just made it
         raise BadInput("refresh: no project here.", fix="szsdlc init")
+    # Any format may be refreshed: for one too new to read it can be the way out.
+    # Half a migration may not, because finishing it would undo what arrived.
+    migrate.check_finished(config_module.root_for(where))
     if not params.force and backend.has_unsent_changes():
         raise Refused(
             "refresh: there are unsent changes, and refreshing would replace them.",

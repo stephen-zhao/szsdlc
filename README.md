@@ -26,6 +26,10 @@ Then, in any project:
 szsdlc init
 ```
 
+After an upgrade, a project in an older format can only be read until you run
+`szsdlc migrate`, which shows what would change first. See
+[Upgrading](docs/reference.md#upgrading).
+
 To keep a project's files out of the repository, in another directory or in a
 git remote that is synced automatically, see
 [backends](docs/reference.md#backends-where-a-project-is-kept).
