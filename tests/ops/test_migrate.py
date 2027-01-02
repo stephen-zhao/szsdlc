@@ -12,6 +12,7 @@ import pytest
 from szsdlc import atomic, hooks, migrate, ops
 from szsdlc import config as config_module
 from szsdlc.errors import BadInput, ConfigError, MigrationUnfinished, NeedsMigrating, NewerProject, Refused
+from szsdlc.migrations import Question
 
 from migrations import CONFIG, THREE, TWO
 
@@ -47,7 +48,7 @@ def steps(monkeypatch):
 def asked(step, *, down=False):
     """`step`, with a question it cannot do without."""
     def ask(root):
-        return [migrate.Question("where", "Where does it go?")]
+        return [Question("where", "Where does it go?")]
     return dataclasses.replace(step, **{"down" if down else "up": ask})
 
 
@@ -484,6 +485,34 @@ def test_templates_at_the_root_are_copied_with_what_they_include(old, steps, cos
     steps(dataclasses.replace(TWO, up=lambda root: seen.extend(files(root)) or TWO.up(root)))
     ops.call("migrate", {"apply": True}, str(old))
     assert {"part.j2", "views/_broken.md.j2"} <= set(seen) and not any(path.startswith("src/") for path in seen)
+
+
+def test_a_template_named_only_while_drawing_gets_a_refusal_that_helps(old, steps, costs):
+    (old / "p7.j2").write_text("seven\n")
+    costs("cost.yml", template="cost.md.j2", templates=".", body="{% include 'p' ~ data.total ~ '.j2' %}")
+    steps(TWO)
+    with pytest.raises(Refused, match="cost.md.j2 works out the name of another") as refused:
+        ops.call("migrate", {}, str(old))
+    assert refused.value.fix.startswith("move the templates to a folder of their own")
+    (old / "templates").mkdir()
+    for name in ("cost.md.j2", "p7.j2"):
+        (old / name).rename(old / "templates" / name)
+    config = old / ".szsdlc" / "config.yml"
+    config.write_text(config.read_text().replace("templates: .", "templates: templates"))
+    assert ops.call("migrate", {"apply": True}, str(old)).applied
+
+
+def test_a_step_that_refuses_is_heard_and_nothing_is_written(old, steps):
+    def down(root):
+        raise Refused("format 1 cannot say how long an item may take.", fix="szsdlc set WI-0001 limit=")
+    steps(TWO)
+    ops.call("migrate", {"apply": True}, str(old))
+    steps(dataclasses.replace(TWO, down=down))
+    before = files(old)
+    for params in ({"to": 1}, {"to": 1, "apply": True}):
+        with pytest.raises(Refused, match="cannot say how long"):
+            ops.call("migrate", params, str(old))
+    assert files(old) == before
 
 
 def test_a_schema_outside_the_project_is_named(old, steps, costs, tmp_path):

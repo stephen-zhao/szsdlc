@@ -6,7 +6,8 @@ one can be read, and every write is refused until `szsdlc migrate` has run; one
 in a newer format is refused altogether, since its config may hold what this
 version cannot understand.
 
-A :class:`Step` leads from one format to the next, and back. Steps work on a
+A :class:`Step` leads from one format to the next, and back; they are in
+`migrations`, one module each. Steps work on a
 copy of the project's files, and what then differs from the project is the
 plan: shown by a preview, and written by `--apply`. So a preview cannot
 promise something else than what is done, and a step that fails has changed
@@ -27,7 +28,7 @@ import os
 import shutil
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -38,6 +39,7 @@ import yaml
 
 from . import __version__, atomic, config_text
 from .errors import BadInput, MigrationUnfinished, NeedsMigrating, NewerProject, Refused, SzsdlcError
+from .migrations import STEPS, Question
 
 if TYPE_CHECKING:  # pragma: no cover
     from .config import Config
@@ -46,45 +48,6 @@ if TYPE_CHECKING:  # pragma: no cover
 FINDING = "needs-migrating"
 
 UPGRADE = "uv tool upgrade zhaostephen-szsdlc"
-
-
-@dataclass(frozen=True)
-class Question:
-    """Something a step cannot decide. While one is open, nothing is applied."""
-
-    id: str
-    text: str
-
-
-def _unchanged(config: dict[str, Any]) -> dict[str, Any]:
-    return config
-
-
-@dataclass(frozen=True)
-class Step:
-    """From the format before `format` to it, and back.
-
-    `up` and `down` get the root of a copy of the project and change the files
-    in it. They use none of szsdlc's operations: those follow the newest format,
-    and will have moved on by the time an old step runs. They need not set the
-    format number, and may return the questions they have.
-
-    `read` is how a project still in the format before is read: it gets that
-    project's own config, before the defaults are merged in, and returns it as
-    this format says the same. It also pins any default this format changes.
-    """
-
-    format: int
-    #: The first szsdlc that knows this format.
-    szsdlc: str
-    title: str
-    up: Callable[[Path], Iterable[Question] | None]
-    down: Callable[[Path], Iterable[Question] | None]
-    read: Callable[[dict[str, Any]], dict[str, Any]] = _unchanged
-
-
-#: Every step, in order: the first leads to format 2. Never changed once released.
-STEPS: tuple[Step, ...] = ()
 
 
 def current() -> int:
@@ -342,7 +305,12 @@ def _own_files(config: Config) -> Iterator[Path]:
 
 
 def _templates(config: Config) -> Iterator[Path]:
-    """The project's own templates when they lie at its root: those that are drawn, and what they include."""
+    """The project's own templates when they lie at its root: those that are drawn, and what they include.
+
+    Raises:
+        Refused: one of them works out the name of another while it is drawn,
+            so which files are templates cannot be told.
+    """
     names = [spec.template for spec in (*config.views.values(), *config.records.values())]
     environment = jinja2.Environment(loader=jinja2.ChoiceLoader([
         jinja2.FileSystemLoader(config.templates_dir), jinja2.PackageLoader("szsdlc")]))
@@ -353,9 +321,16 @@ def _templates(config: Config) -> Iterator[Path]:
             continue
         seen.add(name)
         yield config.templates_dir / name
-        with contextlib.suppress(jinja2.TemplateError, UnicodeDecodeError):  # drawing it says what is wrong
+        try:
             source, _, _ = environment.loader.get_source(environment, name)
-            names += filter(None, jinja2.meta.find_referenced_templates(environment.parse(source)))
+            named = list(jinja2.meta.find_referenced_templates(environment.parse(source)))
+        except (jinja2.TemplateError, UnicodeDecodeError):
+            continue  # drawing it says what is wrong
+        if None in named:
+            raise Refused(f"template {name} works out the name of another one while it is drawn. Beside everything "
+                          "else at the project's root, that one cannot be told from the code.",
+                          fix="move the templates to a folder of their own, and name it in paths.templates")
+        names += named
 
 
 def _linked_folder(config: Config) -> Path | None:

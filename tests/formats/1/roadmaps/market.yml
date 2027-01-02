@@ -1,0 +1,6 @@
+# Placement lives here and nowhere else — there is no priority field on an
+# entity. Written by `szsdlc schedule` / `szsdlc unschedule`.
+this-week:
+  - RCP-0001
+someday:
+  - WI-0005

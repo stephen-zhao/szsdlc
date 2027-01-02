@@ -150,6 +150,12 @@ Edit entity files at that path, and never copy them into the repo. The turn end
 is where the turn's work is recorded and sent, once. `szsdlc backend` shows
 where the project is kept, and why.
 
+## Working on szsdlc itself
+
+A change to how a project's files are read or written needs a migration step with
+an up and a down, in the same PR: `docs/reference.md`, "Changing the project
+format".
+
 ## When something looks wrong
 
 `szsdlc validate` reports every inconsistency, silently when there are none. It

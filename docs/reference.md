@@ -551,7 +551,8 @@ of the project's files, without the code they may lie beside. What differs is
 written back and synced. Items that changed get a journal line. Nothing is written
 while a step has an open question, when `validate` would find an error that is
 not there now, when a file changed meanwhile, when a folder the config names is a
-link, or when a record's schema is outside the project. A link inside an item
+link, when a record's schema is outside the project, or when templates at the
+project's root work out each other's names while they are drawn. A link inside an item
 that moves becomes an ordinary file or folder there; what it led to stays.
 
 **Interrupted,** it is finished by running `szsdlc migrate --apply` again. Until
@@ -561,7 +562,9 @@ away first. To start a new project in its place instead, `szsdlc init` names wha
 to delete.
 
 **Going back:** `szsdlc migrate --to <format>` previews it, and `--apply` does it.
-This szsdlc then refuses to write to the project. It ends by saying which one can.
+What the older format cannot say is asked about, or refused by name, and never
+dropped quietly. This szsdlc then refuses to write to the project. It ends by
+saying which one can.
 
 Comments in the config survive. A config written as one `{ … }` has to be put on
 lines of its own first.
@@ -1122,6 +1125,38 @@ A new command is an operation first:
 
 `tests/_cli/test_parity.py` fails until the command and the operation agree.
 
+### Changing the project format
+
+A change that makes szsdlc read or write a project's files differently needs a
+migration step, so that no project has to be changed by hand. A new config key
+with a default, or a new kind of generated file, does not.
+
+1. **The step** is a module `src/szsdlc/migrations/to_<format>.py` with a `STEP`,
+   added at the end of `STEPS` in `migrations/__init__.py`. Its number is the next
+   one, and its `szsdlc` the version it will be released in. Once released, a
+   step is never changed.
+2. **`up` and `down`** get the root of a copy of the project, and change any file
+   in it: the config, items, roadmaps. Use none of szsdlc's operations, which
+   will have moved on when the step is old. Change the config with
+   `config_text.replace`, on the smallest key that does it, because a comment
+   inside what is replaced goes with it. Journals, views and the format number
+   are not the step's to write.
+3. **What the other format cannot say is never dropped quietly.** Return a
+   `Question` for each thing a person has to decide, or raise `Refused` and name
+   what would be lost. This is mostly for `down`. Name files as the project does:
+   the root is a temporary folder.
+4. **`read`** turns an old project's config, in memory, into what the new code
+   understands, with the same meaning. It is how `list`, `next` and `context` work
+   before a migration. It also pins any default that the new format changes.
+5. **The fixture** is `tests/formats/<format>/`: a project in the new format with
+   everything that format can say, without generated files. Never change the older
+   ones.
+
+`tests/test_migrations.py` then tries the step: up and down gives the same files,
+down from the new fixture asks, refuses or loses nothing, and the project in
+`formats/1` goes through every step and back. It fails while the fixture is
+missing.
+
 ### Where a test goes
 
 The test tree mirrors the source tree: the tests for `src/szsdlc/<path>/<module>.py` live
@@ -1162,7 +1197,8 @@ Fixtures the CLI's tests share are in `tests/_cli/conftest.py`.
 | `src/szsdlc/model.py` | Entity parsing for every layout, frontmatter round-trip, progress parsing |
 | `src/szsdlc/sections.py` | The `section` layout's storage: split one shared file into entries, and write one back without disturbing its neighbours |
 | `src/szsdlc/graph.py` | Relation graph, inverse derivation, derived attributes, cycle detection |
-| `src/szsdlc/migrate.py` | The project's format, the steps between formats, and running them on a copy |
+| `src/szsdlc/migrate.py` | The project's format: who may read and write it, and running the steps between formats on a copy |
+| `src/szsdlc/migrations/` | The steps between formats, one module each ([how to write one](#changing-the-project-format)) |
 | `src/szsdlc/config_text.py` | Changing one key of a hand-written config, comments kept |
 | `src/szsdlc/roadmap.py` | Roadmap records, horizons, placement operations |
 | `src/szsdlc/workflow.py` | Status transitions and gate evaluation |

@@ -10,6 +10,7 @@ import pytest
 from migrations import CONFIG, THREE, TWO
 from szsdlc import migrate
 from szsdlc.cli import main
+from szsdlc.migrations import Question
 
 
 @pytest.fixture
@@ -73,7 +74,7 @@ def test_a_write_to_an_old_project_is_refused_with_the_command(old):
 
 
 def test_a_question_is_shown_and_stops_apply(old, monkeypatch):
-    ask = dataclasses.replace(TWO, up=lambda root: [migrate.Question("back", "Which list is last?")])
+    ask = dataclasses.replace(TWO, up=lambda root: [Question("back", "Which list is last?")])
     monkeypatch.setattr(migrate, "STEPS", (ask,))
     assert "to answer first: back: Which list is last?" in old("migrate")[1]
     code, _, err = old("migrate", "--apply")

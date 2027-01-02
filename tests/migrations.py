@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from szsdlc import config_text, migrate
+import yaml
+
+from szsdlc import config_text
+from szsdlc.migrations import Question, Step
 
 CONFIG = """\
 # Our project.
@@ -52,6 +55,12 @@ def _later_up(root):
 
 
 def _later_down(root):
+    """Format 1 knows no list after `later`, so it asks where the items of one go."""
+    lists = yaml.safe_load((root / "roadmaps" / "roadmap.yml").read_bytes()) if (
+        root / "roadmaps" / "roadmap.yml").is_file() else {}
+    unknown = [name for name in lists if name not in ("now", "backlog")]
+    if unknown:
+        return [Question(name, f"format 1 has no list {name}. Where do its items go?") for name in unknown]
     _config(root, (HORIZONS, "horizons: [now, later]"))
     _rename_list(root, "backlog", "later")
 
@@ -66,5 +75,31 @@ def _move_down(root):
     (root / "items").rename(root / "work-items")
 
 
-TWO = migrate.Step(2, "0.5.0", "later becomes backlog", _later_up, _later_down)
-THREE = migrate.Step(3, "0.6.0", "work items move to items/", _move_up, _move_down)
+TWO = Step(2, "0.5.0", "later becomes backlog", _later_up, _later_down)
+THREE = Step(3, "0.6.0", "work items move to items/", _move_up, _move_down)
+
+
+ENTITY = """\
+---
+id: WI-000{number}
+title: {title}
+status: groomed
+opened: 2027-01-02
+---
+"""
+
+
+def made_up(root: Path, number: int) -> Path:
+    """The made-up project in format `number`, with everything that format can say."""
+    at = {1: "work-items", 2: "work-items", 3: "items"}[number]
+    lists = {1: ["now", "later"]}.get(number, ["now", "backlog", "someday"])
+    config = CONFIG.replace("dir: work-items", f"dir: {at}").replace(
+        "- now\n      - later   # one day", "\n      ".join(f"- {name}" for name in lists))
+    files = {"/".join(CONFIG_AT): config,
+             "roadmaps/roadmap.yml": "".join(f"{name}:\n  - WI-000{n}\n" for n, name in enumerate(lists, 1))}
+    files |= {f"{at}/WI-000{n}-{name}/entity.md": ENTITY.format(number=n, title=name)
+              for n, name in enumerate(lists, 1)}
+    for path, text in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(text.encode("utf-8"))
+    return root
