@@ -113,8 +113,10 @@ def test_a_role_signs_what_it_posts_with_the_name_it_holds_items_by(path):
     assert "as=<name>" in body and "--who <name>" in body, "no name of its own"
     rule = next((item for item in re.split(r"\n(?=- |\n)", body) if "`— <name>, Agent`" in item), None)
     assert rule, "states no signature"
-    for text in ("PR descriptions", "review replies", "comments", "last line"):
-        assert text in " ".join(rule.split()), text
+    rule = " ".join(rule.split())
+    assert rule.startswith("- Sign everything you post"), "does not say to sign, only mentions the signature"
+    for text in ("PR descriptions", "review replies", "comments", "with your own name, alone on its last line"):
+        assert text in rule, text
 
 
 def test_only_the_mutating_skills_refuse_self_invocation(skill):
